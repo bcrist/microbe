@@ -1,6 +1,6 @@
-pub const Class = enum (u8) {
+pub const Class = enum(u8) {
     device = 0x00, // get class info from interface descriptor
-    audio = 0x01, 
+    audio = 0x01,
     cdc = 0x02, // communications device class
     hid = 0x03, // human interface device
     physical = 0x05,
@@ -27,15 +27,14 @@ pub const Class = enum (u8) {
     _,
 };
 
-pub const Subclass = enum (u8) { zero = 0, _ };
-pub const Protocol = enum (u8) { zero = 0, _ };
+pub const Subclass = enum(u8) { zero = 0, _ };
+pub const Protocol = enum(u8) { zero = 0, _ };
 
-pub const Info = packed struct (u24) {
+pub const Info = packed struct(u24) {
     class: Class,
     subclass: Subclass,
     protocol: Protocol,
 };
-
 
 /// Device class info for composite devices where each function needs only a single interface
 pub const composite_device: Info = .{
@@ -48,6 +47,6 @@ pub const composite_device: Info = .{
 /// https://www.usb.org/sites/default/files/iadclasscode_r10.pdf
 pub const iad_device: Info = .{
     .class = .miscellaneous,
-    .subclass = @enumFromInt(2), // common class
-    .protocol = @enumFromInt(1), // IAD
+    .subclass = @fromBackingInt(@intCast(2)), // common class
+    .protocol = @fromBackingInt(@intCast(1)), // IAD
 };

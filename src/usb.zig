@@ -34,6 +34,7 @@ pub fn USB(comptime Cfg: anytype) type {
             out_halted: bool = false,
         } = undefined,
         state: State = .disconnected,
+        frame_number: u11 = 0b111_1111_1111,
 
         pub fn init(self: *Self) void {
             self.init_state();
@@ -51,7 +52,7 @@ pub fn USB(comptime Cfg: anytype) type {
             self.configuration = null;
             self.started = false;
             self.allow_remote_wakeup = false;
-            self.ep_state = .{ .{} } ** 16;
+            self.ep_state = @splat(.{});
         }
 
         /// Call from main loop
@@ -65,8 +66,11 @@ pub fn USB(comptime Cfg: anytype) type {
                 }
             }
 
-            if (events.start_of_frame) {
-                Config.handle_start_of_frame();
+            if (events.frame_number) |number| {
+                if (number != self.frame_number) {
+                    self.frame_number = number;
+                    Config.handle_start_of_frame();
+                }
             }
 
             if (events.buffer_ready) {
@@ -115,7 +119,7 @@ pub fn USB(comptime Cfg: anytype) type {
                             self.ep_state[ep].in_max_packet_size_bytes = ed.max_packet_size_bytes;
                             self.update_in_state(ep);
                         },
-                    } 
+                    }
                 }
             }
             self.started = true;
@@ -138,7 +142,7 @@ pub fn USB(comptime Cfg: anytype) type {
                 .in => if (ep == 0) {
                     if (self.new_address) |addr| {
                         chip.usb.set_address(addr);
-                        log.debug("address changed to {}", .{ addr });
+                        log.debug("address changed to {}", .{addr});
                         self.new_address = null;
                     }
 
@@ -163,9 +167,9 @@ pub fn USB(comptime Cfg: anytype) type {
                 .out => if (ep == 0) {
                     if (info.buffer.len > 0) {
                         const final = if (info.final_buffer) " (final)" else "";
-                        log.debug("ep0 out data: {}{s}", .{ std.fmt.fmtSliceHexLower(@volatileCast(info.buffer)), final });
+                        log.debug("ep0 out data: {X}{s}", .{ @volatileCast(info.buffer), final });
                         if (!Config.handle_setup_out_buffer(chip.usb.get_setup_packet(), self.setup_data_offset, info.buffer, info.final_buffer)) {
-                            log.err("ep0 out not handled: {}", .{ std.fmt.fmtSliceHexLower(@volatileCast(info.buffer)) });
+                            log.err("ep0 out not handled: {X}", .{@volatileCast(info.buffer)});
                         }
                     }
 
@@ -182,7 +186,7 @@ pub fn USB(comptime Cfg: anytype) type {
                 } else {
                     if (info.buffer.len > 0) {
                         Config.handle_out_buffer(ep, info.buffer);
-                        log.debug("ep{} out: {}", .{ ep, std.fmt.fmtSliceHexLower(@volatileCast(info.buffer)) });
+                        log.debug("ep{} out: {X}", .{ ep, @volatileCast(info.buffer) });
                     }
                     self.update_out_state(ep);
                 },
@@ -195,27 +199,25 @@ pub fn USB(comptime Cfg: anytype) type {
                 if (state.in != .stalled) {
                     chip.usb.start_stall(.{ .ep = ep, .dir = .in });
                     self.ep_state[ep].in = .stalled;
-                    log.info("ep{} in stalled...", .{ ep });
+                    log.info("ep{} in stalled...", .{ep});
                 }
             } else if (!Config.is_endpoint_ready(.{ .ep = ep, .dir = .in })) {
                 if (state.in != .waiting) {
                     chip.usb.start_nak(.{ .ep = ep, .dir = .in });
                     self.ep_state[ep].in = .waiting;
-                    log.debug("ep{} in waiting...", .{ ep });
+                    log.debug("ep{} in waiting...", .{ep});
                 }
             } else {
-                if (@hasDecl(Config, "get_in_buffer")) {
-                    const data: []const u8 = Config.get_in_buffer(ep, state.in_max_packet_size_bytes);
-                    chip.usb.fill_buffer_in(ep, 0, data);
-                    chip.usb.start_transfer_in(ep, data.len, state.next_in_pid, data.len < state.in_max_packet_size_bytes);
-                    log.debug("ep{} in: {}", .{ ep, std.fmt.fmtSliceHexLower(data) });
-                } else {
-                    var data: [chip.usb.max_packet_size_bytes]u8 = undefined;
-                    const len = Config.fill_in_buffer(ep, data[0..state.in_max_packet_size_bytes]);
-                    chip.usb.fill_buffer_in(ep, 0, data[0..len]);
-                    chip.usb.start_transfer_in(ep, len, state.next_in_pid, len < state.in_max_packet_size_bytes);
-                    log.debug("ep{} in: {}", .{ ep, std.fmt.fmtSliceHexLower(data[0..len]) });
-                }
+                const get_or_fill = @hasDecl(Config, "get_or_fill_in_buffer");
+                var temp: [if (get_or_fill) chip.usb.max_packet_size_bytes else 0]u8 = undefined;
+                const data: []const u8 = if (get_or_fill)
+                    Config.get_or_fill_in_buffer(ep, temp[0..state.in_max_packet_size_bytes])
+                else
+                    Config.get_in_buffer(ep, state.in_max_packet_size_bytes);
+                std.debug.assert(data.len <= state.in_max_packet_size_bytes);
+                chip.usb.fill_buffer_in(ep, 0, data);
+                chip.usb.start_transfer_in(ep, data.len, state.next_in_pid, data.len < state.in_max_packet_size_bytes);
+                log.debug("ep{} in: {X}", .{ ep, data });
                 self.ep_state[ep].in = .active;
                 self.ep_state[ep].next_in_pid = state.next_in_pid.next();
             }
@@ -227,19 +229,19 @@ pub fn USB(comptime Cfg: anytype) type {
                 if (state.out != .stalled) {
                     chip.usb.start_stall(.{ .ep = ep, .dir = .out });
                     self.ep_state[ep].out = .stalled;
-                    log.info("ep{} out stalled...", .{ ep });
+                    log.info("ep{} out stalled...", .{ep});
                 }
             } else if (!Config.is_endpoint_ready(.{ .ep = ep, .dir = .out })) {
                 if (state.out != .waiting) {
                     chip.usb.start_nak(.{ .ep = ep, .dir = .out });
                     self.ep_state[ep].out = .waiting;
-                    log.debug("ep{} out waiting...", .{ ep });
+                    log.debug("ep{} out waiting...", .{ep});
                 }
             } else {
                 chip.usb.start_transfer_out(ep, state.out_max_packet_size_bytes, state.next_out_pid, false);
                 self.ep_state[ep].out = .active;
                 self.ep_state[ep].next_out_pid = state.next_out_pid.next();
-                log.debug("ep{} out started", .{ ep });
+                log.debug("ep{} out started", .{ep});
             }
         }
 
@@ -247,7 +249,7 @@ pub fn USB(comptime Cfg: anytype) type {
             self.ep_state[0].next_in_pid = .data1;
             self.ep_state[0].next_out_pid = .data1;
             const setup: Setup_Packet = chip.usb.get_setup_packet();
-            log.debug("{any}", .{ setup });
+            log.debug("{any}", .{setup});
             self.setup_data_offset = 0;
             self.setup_data_bytes_remaining = setup.data_len;
             var handled = false;
@@ -255,7 +257,7 @@ pub fn USB(comptime Cfg: anytype) type {
                 .set_address => if (setup.direction == .out) {
                     const address = setup.get_address_payload();
                     self.new_address = address;
-                    log.info("set address: {}", .{ address });
+                    log.info("set address: {}", .{address});
                     self.setup_status_in();
                     handled = true;
                 },
@@ -263,7 +265,7 @@ pub fn USB(comptime Cfg: anytype) type {
                     const configuration = setup.get_configuration_number_payload();
                     self.configuration = configuration;
                     Config.handle_configuration_changed(configuration);
-                    log.info("set configuration: {}", .{ configuration });
+                    log.info("set configuration: {}", .{configuration});
                     self.setup_status_in();
                     handled = true;
                 },
@@ -286,7 +288,7 @@ pub fn USB(comptime Cfg: anytype) type {
                         },
                         .interface => {
                             const interface: u8 = setup.get_interface_number_payload();
-                            log.info("get interface {} status", .{ interface });
+                            log.info("get interface {} status", .{interface});
                         },
                         .endpoint => {
                             const raw: u8 = @intCast(setup.get_endpoint_number_payload());
@@ -302,7 +304,7 @@ pub fn USB(comptime Cfg: anytype) type {
                             log.info("get endpoint {} {s} status", .{ addr.ep, @tagName(addr.dir) });
                         },
                         else => {
-                            log.err("get status for unrecognized target: {}", .{ @intFromEnum(setup.target) });
+                            log.err("get status for unrecognized target: {}", .{@backingInt(setup.target)});
                         },
                     }
                     self.setup_transfer_in_data(std.mem.asBytes(&status));
@@ -346,10 +348,7 @@ pub fn USB(comptime Cfg: anytype) type {
             if (Config.handle_setup(setup)) handled = true;
 
             if (!handled) {
-                log.err("unrecognized setup: {s}, request = {}", .{
-                    @tagName(setup.direction),
-                    @intFromEnum(setup.request)
-                });
+                log.err("unrecognized setup: {s}, request = {}", .{ @tagName(setup.direction), @backingInt(setup.request) });
             }
         }
 
@@ -359,14 +358,14 @@ pub fn USB(comptime Cfg: anytype) type {
                 .device => switch (which.kind) {
                     .device => {
                         if (self.setup_data_offset == 0) {
-                            log.info("get device descriptor {}B", .{ self.setup_data_bytes_remaining });
+                            log.info("get device descriptor {}B", .{self.setup_data_bytes_remaining});
                         }
                         const d: descriptor.Device = Config.get_device_descriptor();
                         self.setup_transfer_in_data(d.as_bytes());
                     },
                     .device_qualifier => {
                         if (self.setup_data_offset == 0) {
-                            log.info("get device qualifier {}B", .{ self.setup_data_bytes_remaining });
+                            log.info("get device qualifier {}B", .{self.setup_data_bytes_remaining});
                         }
                         const d: descriptor.Device = Config.get_device_descriptor();
                         const dq: descriptor.Device_Qualifier = .{
@@ -378,7 +377,7 @@ pub fn USB(comptime Cfg: anytype) type {
                         self.setup_transfer_in_data(dq.as_bytes());
                     },
                     .string => {
-                        const id: descriptor.String_ID = @enumFromInt(which.index);
+                        const id: descriptor.String_ID = @fromBackingInt(@intCast(which.index));
                         if (self.setup_data_offset == 0) {
                             log.info("get string {}B: id = {}, lang = {}", .{ self.setup_data_bytes_remaining, id, which.language });
                         }
@@ -407,35 +406,35 @@ pub fn USB(comptime Cfg: anytype) type {
                         if (Config.get_configuration_descriptor_set(which.index)) |data| {
                             self.setup_transfer_in_data(data);
                         } else if (self.setup_data_offset == 0) {
-                            log.warn("request for invalid configuration descriptor: {}", .{ which.index });
+                            log.warn("request for invalid configuration descriptor: {}", .{which.index});
                         }
                     },
                     else => {
                         if (self.setup_data_offset == 0) {
-                            log.info("get descriptor {}B: descriptor = 0x{X} {}", .{ self.setup_data_bytes_remaining, @intFromEnum(which.kind), which.index });
+                            log.info("get descriptor {}B: descriptor = 0x{X} {}", .{ self.setup_data_bytes_remaining, @backingInt(which.kind), which.index });
                         }
                         if (Config.get_descriptor(which.kind, which.index)) |data| {
                             self.setup_transfer_in_data(data);
                         } else if (self.setup_data_offset == 0) {
-                            log.warn("request for invalid descriptor: 0x{X} {}", .{ @intFromEnum(which.kind), which.index });
+                            log.warn("request for invalid descriptor: 0x{X} {}", .{ @backingInt(which.kind), which.index });
                         }
-                    }
+                    },
                 },
                 .interface => {
                     if (self.setup_data_offset == 0) {
                         log.info("get interface-specific descriptor {}B: interface = {}, descriptor = 0x{X} {}", .{
                             self.setup_data_bytes_remaining,
-                            @intFromEnum(which.language), // really interface
-                            @intFromEnum(which.kind),
+                            @backingInt(which.language), // really interface
+                            @backingInt(which.kind),
                             which.index,
                         });
                     }
-                    if (Config.get_interface_specific_descriptor(@intCast(@intFromEnum(which.language)), which.kind, which.index)) |data| {
+                    if (Config.get_interface_specific_descriptor(@intCast(@backingInt(which.language)), which.kind, which.index)) |data| {
                         self.setup_transfer_in_data(data);
                     } else if (self.setup_data_offset == 0) {
                         log.warn("request for invalid interface-specific descriptor: interface = {}, descriptor = 0x{X} {}", .{
-                            @intFromEnum(which.language), // really interface
-                            @intFromEnum(which.kind),
+                            @backingInt(which.language), // really interface
+                            @backingInt(which.kind),
                             which.index,
                         });
                     }
@@ -444,17 +443,17 @@ pub fn USB(comptime Cfg: anytype) type {
                     if (self.setup_data_offset == 0) {
                         log.info("get endpoint-specific descriptor {}B: endpoint = {}, descriptor = 0x{X} {}", .{
                             self.setup_data_bytes_remaining,
-                            @intFromEnum(which.language), // really endpoint
-                            @intFromEnum(which.kind),
+                            @backingInt(which.language), // really endpoint
+                            @backingInt(which.kind),
                             which.index,
                         });
                     }
-                    if (Config.get_endpoint_specific_descriptor(@intCast(@intFromEnum(which.language)), which.kind, which.index)) |data| {
+                    if (Config.get_endpoint_specific_descriptor(@intCast(@backingInt(which.language)), which.kind, which.index)) |data| {
                         self.setup_transfer_in_data(data);
                     } else if (self.setup_data_offset == 0) {
                         log.warn("request for invalid endpoint-specific descriptor: endpoint = {}, descriptor = 0x{X} {}", .{
-                            @intFromEnum(which.language), // really endpoint
-                            @intFromEnum(which.kind),
+                            @backingInt(which.language), // really endpoint
+                            @backingInt(which.kind),
                             which.index,
                         });
                     }
@@ -463,8 +462,8 @@ pub fn USB(comptime Cfg: anytype) type {
                     if (self.setup_data_offset == 0) {
                         log.warn("invalid get descriptor {}B: target = {}, target_index = {}, descriptor = 0x{X} {}", .{
                             self.setup_data_bytes_remaining,
-                            @intFromEnum(setup.target),
-                            @intFromEnum(which.language),
+                            @backingInt(setup.target),
+                            @backingInt(which.language),
                             which.kind,
                             which.index,
                         });
@@ -478,7 +477,7 @@ pub fn USB(comptime Cfg: anytype) type {
             const setup_offset_isize: isize = self.setup_data_offset;
             chip.usb.fill_buffer_in(0, data_offset_isize - setup_offset_isize, data);
             const data_len_u16: u16 = @intCast(data.len);
-            log.debug("ep0 in data @{}: {}", .{ data_offset_isize - setup_offset_isize, std.fmt.fmtSliceHexLower(data) });
+            log.debug("ep0 in data @{}: {X}", .{ data_offset_isize - setup_offset_isize, data });
             return offset + data_len_u16;
         }
 
@@ -530,17 +529,16 @@ pub fn USB(comptime Cfg: anytype) type {
             self.ep_state[0].next_out_pid = .data1;
             @call(.always_inline, setup_transfer_out, .{ self, 0 });
         }
-
     };
 }
 
-pub const State = enum (u2) {
+pub const State = enum(u2) {
     disconnected,
     connected,
     suspended,
 };
 
-pub const Endpoint_State = enum (u2) {
+pub const Endpoint_State = enum(u2) {
     waiting,
     active,
     stalled,
@@ -548,13 +546,13 @@ pub const Endpoint_State = enum (u2) {
 
 pub const Events = struct {
     state: ?State = null,
-    start_of_frame: bool = false,
+    frame_number: ?u11 = null,
     buffer_ready: bool = false,
     bus_reset: bool = false,
     setup_request: bool = false,
 };
 
-pub const Setup_Target = enum (u5) {
+pub const Setup_Target = enum(u5) {
     device = 0,
     interface = 1,
     endpoint = 2,
@@ -562,14 +560,14 @@ pub const Setup_Target = enum (u5) {
     _,
 };
 
-pub const Setup_Kind = enum (u2) {
+pub const Setup_Kind = enum(u2) {
     standard = 0,
     class = 1,
     vendor = 2,
     _,
 };
 
-pub const Setup_Request_Kind = enum (u8) {
+pub const Setup_Request_Kind = enum(u8) {
     get_status = 0,
     clear_feature = 1,
     set_feature = 3,
@@ -584,7 +582,7 @@ pub const Setup_Request_Kind = enum (u8) {
     _,
 };
 
-pub const Setup_Packet = packed struct (u64) {
+pub const Setup_Packet = packed struct(u64) {
     target: Setup_Target,
     kind: Setup_Kind,
     direction: endpoint.Direction,
@@ -594,14 +592,14 @@ pub const Setup_Packet = packed struct (u64) {
 
     pub fn get_address_payload(self: Setup_Packet) u7 {
         std.debug.assert(self.request == .set_address);
-        const payload: packed struct (u32) {
+        const payload: packed struct(u32) {
             address: u16,
             _reserved: u16,
         } = @bitCast(self.payload);
         return @truncate(payload.address);
     }
 
-    pub const Descriptor_Payload = packed struct (u32) {
+    pub const Descriptor_Payload = packed struct(u32) {
         index: u8,
         kind: descriptor.Kind,
         language: descriptor.Language,
@@ -611,25 +609,21 @@ pub const Setup_Packet = packed struct (u64) {
         return @bitCast(self.payload);
     }
 
-    pub const Feature_Payload = packed struct (u32) { feature: Feature, endpoint: u16 };
+    pub const Feature_Payload = packed struct(u32) { feature: Feature, endpoint: u16 };
     pub fn get_feature_payload(self: Setup_Packet) Feature_Payload {
         std.debug.assert(self.request == .clear_feature or self.request == .set_feature);
         return @bitCast(self.payload);
     }
 
     pub fn get_configuration_number_payload(self: Setup_Packet) u8 {
-        std.debug.assert(switch(self.request) {
+        std.debug.assert(switch (self.request) {
             .set_configuration => true,
 
-            .clear_feature, .set_feature,
-            .get_descriptor, .set_descriptor,
-            .get_configuration, .get_status,
-            .get_interface, .set_interface,
-            .synch_frame, .set_address => false,
+            .clear_feature, .set_feature, .get_descriptor, .set_descriptor, .get_configuration, .get_status, .get_interface, .set_interface, .synch_frame, .set_address => false,
 
             _ => true,
         });
-        const payload: packed struct (u32) {
+        const payload: packed struct(u32) {
             configuration: u16,
             _reserved: u16,
         } = @bitCast(self.payload);
@@ -637,45 +631,38 @@ pub const Setup_Packet = packed struct (u64) {
     }
 
     pub fn get_interface_number_payload(self: Setup_Packet) u8 {
-        std.debug.assert(switch(self.request) {
+        std.debug.assert(switch (self.request) {
             .get_interface => true,
             .get_status => self.target == .interface,
 
-            .clear_feature, .set_feature,
-            .get_descriptor, .set_descriptor,
-            .get_configuration, .set_configuration,
-            .set_interface, .synch_frame, .set_address => false,
+            .clear_feature, .set_feature, .get_descriptor, .set_descriptor, .get_configuration, .set_configuration, .set_interface, .synch_frame, .set_address => false,
 
             _ => true,
         });
-        const payload: packed struct (u32) {
+        const payload: packed struct(u32) {
             _reserved: u16,
             interface: u16,
         } = @bitCast(self.payload);
         return @truncate(payload.interface);
     }
 
-    pub const Set_Interface_Payload = packed struct (u32) { alternate_setting: u16, interface: u16 };
+    pub const Set_Interface_Payload = packed struct(u32) { alternate_setting: u16, interface: u16 };
     pub fn get_set_interface_payload(self: Setup_Packet) Set_Interface_Payload {
         std.debug.assert(self.request == .set_interface);
         return @bitCast(self.payload);
     }
 
     pub fn get_endpoint_number_payload(self: Setup_Packet) u8 {
-        std.debug.assert(switch(self.request) {
+        std.debug.assert(switch (self.request) {
             .synch_frame => true,
             .get_status => self.target == .endpoint,
 
-            .clear_feature, .set_feature,
-            .get_descriptor, .set_descriptor,
-            .get_configuration, .set_configuration,
-            .get_interface, .set_interface, 
-            .set_address => false,
+            .clear_feature, .set_feature, .get_descriptor, .set_descriptor, .get_configuration, .set_configuration, .get_interface, .set_interface, .set_address => false,
 
             _ => true,
         });
         std.debug.assert(self.request == .synch_frame or self.request == .get_status and self.target == .endpoint);
-        const payload: packed struct (u32) {
+        const payload: packed struct(u32) {
             _reserved: u16,
             endpoint: u16,
         } = @bitCast(self.payload);
@@ -683,14 +670,9 @@ pub const Setup_Packet = packed struct (u64) {
     }
 };
 
-pub const Feature = enum (u16) {
-    endpoint_halt = 0,
-    device_remote_wakeup = 1,
-    device_test_mode = 2,
-    _
-};
+pub const Feature = enum(u16) { endpoint_halt = 0, device_remote_wakeup = 1, device_test_mode = 2, _ };
 
-pub const PID = enum (u1) {
+pub const PID = enum(u1) {
     data0 = 0,
     data1 = 1,
 
@@ -703,7 +685,7 @@ pub const PID = enum (u1) {
 };
 
 comptime {
-    std.debug.assert(@import("builtin").cpu.arch.endian() == .little);
+    std.debug.assert(@import("builtin").target.cpu.arch.endian() == .little);
 }
 
 const chip = @import("chip");

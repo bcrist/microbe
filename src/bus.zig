@@ -5,7 +5,7 @@ pub const Config = struct {
 };
 
 pub fn Bus(comptime pad_ids: []const chip.Pad_ID, comptime config: Config) type {
-    const Raw_Int = std.meta.Int(.unsigned, pad_ids.len);
+    const Raw_Int = @Int(.unsigned, pad_ids.len);
     const ports = chip.gpio.get_ports(pad_ids);
     const State_Type = config.State orelse Raw_Int;
 
@@ -34,7 +34,7 @@ pub fn Bus(comptime pad_ids: []const chip.Pad_ID, comptime config: Config) type 
             }
         }
         pub inline fn set_output_enable_inline(comptime oe: bool) void {
-            @call(.always_inline, set_output_enable, .{ oe });
+            @call(.always_inline, set_output_enable, .{oe});
         }
 
         pub fn read() State {
@@ -94,7 +94,7 @@ pub fn Bus(comptime pad_ids: []const chip.Pad_ID, comptime config: Config) type 
             }
         }
         pub inline fn modify_inline(state: State) void {
-            @call(.always_inline, modify, .{ state });
+            @call(.always_inline, modify, .{state});
         }
 
         pub fn set_bits(state: State) void {
@@ -112,7 +112,7 @@ pub fn Bus(comptime pad_ids: []const chip.Pad_ID, comptime config: Config) type 
             }
         }
         pub inline fn set_bits_inline(state: State) void {
-            @call(.always_inline, set_bits, .{ state });
+            @call(.always_inline, set_bits, .{state});
         }
 
         pub fn clear_bits(state: State) void {
@@ -130,7 +130,7 @@ pub fn Bus(comptime pad_ids: []const chip.Pad_ID, comptime config: Config) type 
             }
         }
         pub inline fn clear_bits_inline(state: State) void {
-            @call(.always_inline, clear_bits, .{ state });
+            @call(.always_inline, clear_bits, .{state});
         }
     };
 }

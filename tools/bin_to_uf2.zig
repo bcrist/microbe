@@ -5,21 +5,22 @@ const Source = struct {
     data: []const u8,
 };
 
-pub fn main() !void {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
 
     var output_path: []const u8 = "out.uf2";
-    var sources = try std.ArrayList(Source).initCapacity(arena.allocator(), 2);
+    var sources = try std.ArrayList(Source).initCapacity(init.gpa, 2);
+    defer sources.deinit(init.gpa);
 
     var base_address: u32 = 0;
     var block_size: u32 = 256;
+    var granularity: u32 = 1;
     var family_id: ?u32 = null;
     var expected_source = false;
 
-    var arg_iter = try std.process.argsWithAllocator(arena.allocator());
+    var arg_iter = try init.minimal.args.iterateAllocator(arena);
     defer arg_iter.deinit();
-    _ = arg_iter.next(); // exe name
+    std.debug.assert(arg_iter.skip());
     while (arg_iter.next()) |arg| {
         if (std.mem.eql(u8, arg, "--output") or std.mem.eql(u8, arg, "-o")) {
             output_path = arg_iter.next() orelse return error.ExpectedOutputPath;
@@ -31,45 +32,20 @@ pub fn main() !void {
             const block_size_str = arg_iter.next() orelse return error.ExpectedBlockSize;
             block_size = std.fmt.parseInt(u32, block_size_str, 0) catch return error.InvalidBlockSize;
             if (block_size > 476) {
-                log.err("{} is larger than the maximum allowed block size of 476", .{ block_size });
+                log.err("{} is larger than the maximum allowed block size of 476", .{block_size});
                 return error.InvalidBlockSize;
             }
             expected_source = true;
+        } else if (std.mem.eql(u8, arg, "--granularity")) {
+            const granularity_str = arg_iter.next() orelse return error.ExpectedGranularity;
+            granularity = std.fmt.parseInt(u32, granularity_str, 0) catch return error.InvalidGranularity;
         } else if (std.mem.eql(u8, arg, "--family")) {
             const id_str = arg_iter.next() orelse return error.ExpectedFamilyID;
-            if (std.mem.startsWith(u8, id_str, "rp") or std.mem.startsWith(u8, id_str, "RP")) {
-                var suffix = id_str[2..];
-                if (std.mem.eql(u8, suffix, "2040")) {
-                    family_id = 0xE48BFF56;
-                } else if (std.ascii.eqlIgnoreCase(suffix, "_absolute")) {
-                    family_id = 0xE48BFF57;
-                } else if (std.ascii.eqlIgnoreCase(suffix, "_data")) {
-                    family_id = 0xE48BFF58;
-                } else if (std.mem.startsWith(u8, suffix, "2350_") or std.mem.startsWith(u8, suffix, "2354_")) {
-                    suffix = suffix[5..];
-                    if (std.ascii.eqlIgnoreCase(suffix, "arm_secure")) {
-                        family_id = 0xE48BFF59;
-                    } else if (std.ascii.eqlIgnoreCase(suffix, "arm_nonsecure")) {
-                        family_id = 0xE48BFF5B;
-                    } else if (std.ascii.eqlIgnoreCase(suffix, "risc_v")) {
-                        family_id = 0xE48BFF5A;
-                    } else {
-                        log.err(
-                            \\Expected family ID to be one of:
-                            \\   {s}_arm_nonsecure
-                            \\   {s}_arm_secure
-                            \\   {s}_risc_v
-                            , .{ id_str[0..6], id_str[0..6], id_str[0..6] });
-                        return error.InvalidFamilyID;
-                    }
-                }
-            } else {
-                family_id = std.fmt.parseInt(u32, id_str, 0) catch return error.InvalidFamilyID;
-            }
+            family_id = std.fmt.parseInt(u32, id_str, 0) catch return error.InvalidFamilyID;
             expected_source = true;
         } else {
-            const file_contents = try std.fs.cwd().readFileAlloc(arena.allocator(), arg, 1_000_000_000);
-            try sources.append(arena.allocator(), .{
+            const file_contents = try std.Io.Dir.cwd().readFileAlloc(init.io, arg, arena, .unlimited);
+            try sources.append(init.gpa, .{
                 .block_size = block_size,
                 .family_id = family_id,
                 .base_address = base_address,
@@ -89,23 +65,27 @@ pub fn main() !void {
         return error.InvalidUsage;
     }
 
-    var out_file = try std.fs.cwd().createFile(output_path, .{});
-    defer out_file.close();
+    var out_file = try std.Io.Dir.cwd().createFile(init.io, output_path, .{});
+    defer out_file.close(init.io);
     var buf: [16384]u8 = undefined;
-    var file_writer = out_file.writer(&buf);
+    var file_writer = out_file.writer(init.io, &buf);
     var writer = &file_writer.interface;
 
     for (sources.items) |source| {
-        const num_blocks = (source.data.len + source.block_size - 1) / source.block_size;
+        const num_blocks = (std.mem.alignForward(usize, source.data.len, granularity) + source.block_size - 1) / source.block_size;
 
         var flags: u32 = 0;
         if (source.family_id) |_| flags |= 0x2000;
 
         var address = source.base_address;
         for (0..num_blocks) |block_num| {
-            var block = source.data[block_num * block_size ..];
-            if (block.len > block_size) {
-                block = block[0..block_size];
+            const offset = block_num * block_size;
+            var data: []const u8 = "";
+            if (offset < source.data.len) {
+                data = source.data[block_num * block_size ..];
+                if (data.len > block_size) {
+                    data = data[0..block_size];
+                }
             }
 
             try writer.writeInt(u32, 0x0A324655, .little); // UF2 magic number
@@ -116,9 +96,9 @@ pub fn main() !void {
             try writer.writeInt(u32, @intCast(block_num), .little);
             try writer.writeInt(u32, @intCast(num_blocks), .little);
             try writer.writeInt(u32, source.family_id orelse @intCast(source.data.len), .little);
-            try writer.writeAll(block);
-            if (block.len < 476) {
-                try writer.splatByteAll(0, 476 - block.len);
+            try writer.writeAll(data);
+            if (data.len < 476) {
+                try writer.splatByteAll(0, 476 - data.len);
             }
             try writer.writeInt(u32, 0x0AB16F30, .little); // UF2 magic number
 

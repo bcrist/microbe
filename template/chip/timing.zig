@@ -12,8 +12,8 @@ pub fn block_until_tick(tick: microbe.Tick) void {
     @compileError("TODO");
 }
 
-pub fn get_tick_frequency_hz() comptime_int {
-    return clocks.get_config().tick.frequency_hz;
+pub fn get_tick_frequency() microbe.Frequency {
+    return clocks.get_config().tick.frequency;
 }
 
 pub fn current_microtick() microbe.Microtick {
@@ -25,8 +25,8 @@ pub fn block_until_microtick(tick: microbe.Microtick) void {
     @compileError("TODO");
 }
 
-pub fn get_microtick_frequency_hz() comptime_int {
-    return clocks.get_config().microtick.frequency_hz;
+pub fn get_microtick_frequency() microbe.Frequency {
+    return clocks.get_config().microtick.frequency;
 }
 
 const clocks = @import("clocks.zig");

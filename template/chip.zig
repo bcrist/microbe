@@ -14,29 +14,59 @@ pub const usb = @import("chip/usb.zig");
 pub const base_name = "My Chip Name";
 pub const core_name = "My Chip's Core Name";
 
-pub const Pad_ID = enum { };
+pub const Pad_ID = enum {};
 
-pub inline fn modify_register(comptime reg: *volatile u32, comptime bits_to_set: u32, comptime bits_to_clear: u32) void {
-    var val = reg.*;
-    val |= bits_to_set;
-    val &= ~bits_to_clear;
-    reg.* = val;
+pub fn register_has_atomic(reg: *volatile u32, operation: microbe.Register_Atomic_Operation) bool {
+    _ = reg;
+    _ = operation;
+    return false;
 }
 
-pub inline fn toggle_register_bits(comptime reg: *volatile u32, bits_to_toggle: u32) void {
-    var val = reg.*;
-    val ^= bits_to_toggle;
-    reg.* = val;
+pub inline fn atomic_toggle_register_bits(comptime reg: *volatile u32, bits_to_toggle: u32) void {
+    _ = reg;
+    _ = bits_to_toggle;
+    @compileError("unsupported");
 }
 
-pub inline fn set_register_bits(comptime reg: *volatile u32, bits_to_set: u32) void {
-    var val = reg.*;
-    val |= bits_to_set;
-    reg.* = val;
+pub inline fn atomic_set_register_bits(comptime reg: *volatile u32, bits_to_set: u32) void {
+    _ = reg;
+    _ = bits_to_set;
+    @compileError("unsupported");
 }
 
-pub inline fn clear_register_bits(comptime reg: *volatile u32, bits_to_clear: u32) void {
-    var val = reg.*;
-    val &= ~bits_to_clear;
-    reg.* = val;
+pub inline fn atomic_clear_register_bits(comptime reg: *volatile u32, bits_to_clear: u32) void {
+    _ = reg;
+    _ = bits_to_clear;
+    @compileError("unsupported");
 }
+
+pub inline fn atomic_set_clear_register_bits(comptime reg: *volatile u32, bits_to_set: u32, bits_to_clear: u32) void {
+    _ = reg;
+    _ = bits_to_set;
+    _ = bits_to_clear;
+    @compileError("unsupported");
+}
+
+pub inline fn atomic_read_register_exclusive(comptime reg: *volatile u32) u32 {
+    _ = reg;
+    @compileError("unsupported");
+}
+
+pub inline fn atomic_read_register_exclusive_rt(reg: *volatile u32) u32 {
+    _ = reg;
+    @compileError("unsupported");
+}
+
+pub inline fn atomic_write_register_exclusive(comptime reg: *volatile u32, value: u32) void {
+    _ = reg;
+    _ = value;
+    @compileError("unsupported");
+}
+
+pub inline fn atomic_write_register_exclusive_rt(reg: *volatile u32, value: u32) void {
+    _ = reg;
+    _ = value;
+    @compileError("unsupported");
+}
+
+const microbe = @import("microbe");

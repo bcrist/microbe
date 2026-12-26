@@ -1,6 +1,6 @@
 pub fn Bitset_Resource_Validator(comptime K: type, comptime resource_name: []const u8) type {
     return struct {
-        var reservations = std.enums.EnumSet(K).initEmpty();
+        var reservations: std.EnumSet(K) = .empty;
 
         pub fn reserve(comptime resource: K, owner: [*:0]const u8) void {
             if (!reservations.contains(resource)) {
@@ -97,7 +97,6 @@ pub fn Runtime_Resource_Validator(comptime K: type, comptime resource_name: []co
             const owner = @field(owners, @tagName(resource)).name;
             return if (owner[0] == 0) null else owner;
         }
-
     };
 }
 
@@ -107,9 +106,15 @@ pub fn Null_Resource_Validator(comptime K: type, comptime _: []const u8) type {
         pub fn reserve_all(comptime _: []const K, _: [*:0]const u8) void {}
         pub fn release(comptime _: K, _: [*:0]const u8) void {}
         pub fn release_all(comptime _: []const K, _: [*:0]const u8) void {}
-        pub fn are_any_reserved(comptime _: []const K) bool { return false; }
-        pub fn is_reserved(comptime _: K) bool { return false; }
-        pub fn get_owner(comptime _: K) ?[*:0]const u8 { return null; }
+        pub fn are_any_reserved(comptime _: []const K) bool {
+            return false;
+        }
+        pub fn is_reserved(comptime _: K) bool {
+            return false;
+        }
+        pub fn get_owner(comptime _: K) ?[*:0]const u8 {
+            return null;
+        }
     };
 }
 

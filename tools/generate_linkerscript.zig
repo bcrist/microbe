@@ -1,64 +1,92 @@
-pub fn main() !void {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-
-    const allocator = arena.allocator();
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
 
     var output_path: []const u8 = "linkerscript.ld";
 
     var chip: Chip = .{
         .name = "",
-        .dependency_name = "",
-        .module_name = "",
         .core = Core.cortex_m0,
         .memory_regions = &.{},
     };
 
     var sections: std.ArrayList(Section) = .empty;
-    defer sections.deinit(allocator);
+    defer sections.deinit(init.gpa);
 
-    var arg_iter = try std.process.argsWithAllocator(allocator);
+    var arg_iter = try init.minimal.args.iterateAllocator(arena);
     defer arg_iter.deinit();
-    _ = arg_iter.next(); // exe name
+    std.debug.assert(arg_iter.skip());
     while (arg_iter.next()) |arg| {
         if (std.mem.eql(u8, arg, "--output") or std.mem.eql(u8, arg, "-o")) {
             output_path = arg_iter.next() orelse return error.ExpectedOutputPath;
-        } else if (!(try args.try_chip_args(allocator, &arg_iter, arg, &chip)) and !(try args.try_section(allocator, &arg_iter, arg, &sections))) {
-            log.err("Unrecognized argument: {s}", .{ arg });
+        } else if (!(try args.try_chip_args(arena, &arg_iter, arg, &chip)) and !(try args.try_section(arena, init.gpa, &arg_iter, arg, &sections))) {
+            log.err("Unrecognized argument: {s}", .{arg});
             return error.InvalidArgument;
         }
     }
 
-    var out_file = try std.fs.cwd().createFile(output_path, .{});
-    defer out_file.close();
+    var out_file = try std.Io.Dir.cwd().createFile(init.io, output_path, .{});
+    defer out_file.close(init.io);
     var buf: [16384]u8 = undefined;
-    var writer = out_file.writer(&buf);
-    try make(allocator, chip, sections.items, &writer.interface);
+    var writer = out_file.writer(init.io, &buf);
+    try make(init.gpa, chip, sections.items, &writer.interface);
     try writer.interface.flush();
 }
 
-fn make(temp: std.mem.Allocator, chip: Chip, sections: []const Section, writer: *std.io.Writer) !void {
+fn make(gpa: std.mem.Allocator, chip: Chip, sections: []const Section, writer: *std.Io.Writer) !void {
     try writer.print(
         \\ENTRY({s});
         \\
         \\MEMORY
         \\{{
         \\
-    , .{ chip.entry_point });
+    , .{chip.entry_point});
 
     for (chip.memory_regions) |region| {
-        try writer.print("  {s} (", .{ region.name });
+        try writer.print("  {s} (", .{region.name});
         if (region.access.contains(.readable)) try writer.writeAll("r");
         if (region.access.contains(.writable)) try writer.writeAll("w");
         if (region.access.contains(.executable)) try writer.writeAll("x");
         try writer.print(") : ORIGIN = 0x{X:0>8}, LENGTH = 0x{X:0>8}\n", .{ region.offset, region.length });
     }
 
-    var final_sections = try temp.alloc(?usize, chip.memory_regions.len);
-    defer temp.free(final_sections);
+    var final_sections = try gpa.alloc(?usize, chip.memory_regions.len);
+    defer gpa.free(final_sections);
     @memset(final_sections, null);
 
+    var generate_info: struct {
+        debug_info: bool = true,
+        debug_aranges: bool = true,
+        debug_ranges: bool = true,
+        debug_rnglists: bool = true,
+        debug_abbrev: bool = true,
+        debug_addr: bool = true,
+        debug_names: bool = true,
+        debug_types: bool = true,
+        debug_pubnames: bool = true,
+        debug_pubtypes: bool = true,
+        debug_macinfo: bool = true,
+        debug_frame: bool = true,
+        debug_line: bool = true,
+        debug_line_str: bool = true,
+        debug_loc: bool = true,
+        debug_loclists: bool = true,
+        debug_str: bool = true,
+        debug_str_offsets: bool = true,
+        comment: bool = true,
+        symtab: bool = true,
+        strtab: bool = true,
+        @"ARM.exidx": bool = true,
+        @"ARM.extab": bool = true,
+        @"ARM.attributes": bool = true,
+    } = .{};
+
     for (sections, 0..) |section, i| {
+        inline for (@typeInfo(@TypeOf(generate_info)).@"struct".field_names) |field| {
+            if (std.mem.eql(u8, section.name, field)) {
+                @field(generate_info, field) = false;
+            }
+        }
+
         if (section.ram_region) |ram| {
             const r = try find_memory_region_index(ram, chip);
             final_sections[r] = i;
@@ -113,8 +141,18 @@ fn make(temp: std.mem.Allocator, chip: Chip, sections: []const Section, writer: 
             const is_final_section = final_sections[r] == section_index;
             try write_section_rom(writer, section, is_final_section);
         } else {
-            log.err("Section {s} must be assigned to a ROM or RAM memory range, or both!", .{ section.name });
-            return error.InvalidSection;
+            try write_section_info(writer, section);
+        }
+    }
+
+    inline for (@typeInfo(@TypeOf(generate_info)).@"struct".field_names) |field| {
+        if (@field(generate_info, field)) {
+            try write_section_info(writer, .{
+                .name = field,
+                .contents = &.{
+                    std.fmt.comptimePrint("*(.{s})", .{field}),
+                },
+            });
         }
     }
 
@@ -134,51 +172,77 @@ fn make(temp: std.mem.Allocator, chip: Chip, sections: []const Section, writer: 
     }
 }
 
+fn write_section_info(writer: anytype, section: Section) !void {
+    try writer.print("  .{s}", .{section.name});
+    try writer.writeAll(" (INFO) : {\n");
+
+    var buf: [64]u8 = undefined;
+    const clean_name = try std.fmt.bufPrint(&buf, "{s}", .{section.name});
+    for (clean_name) |*c| {
+        switch (c.*) {
+            'a'...'z', 'A'...'Z', '0'...'9' => {},
+            else => {
+                c.* = '_';
+            },
+        }
+    }
+
+    for (section.contents) |entry| {
+        try writer.print(
+            \\    {s}
+            \\
+        , .{entry});
+    }
+
+    try writer.writeAll("  }");
+    try writer.writeAll("\n\n");
+}
+
 fn write_section_ram(writer: anytype, section: Section, is_final_section: bool) !void {
-    try writer.print("  .{s}", .{ section.name });
+    try writer.print("  .{s}", .{section.name});
     if (section.ram_address) |addr| {
-        try writer.print(" 0x{X}", .{ addr });
+        try writer.print(" 0x{X}", .{addr});
     }
     try writer.writeAll(" (NOLOAD) : {\n");
     try write_section_contents(writer, section, is_final_section);
     try writer.writeAll("  }");
     if (section.ram_region) |region| {
-        try writer.print(" > {s}", .{ region });
+        try writer.print(" > {s}", .{region});
     }
     try writer.writeAll("\n\n");
 }
 
 fn write_section_rom(writer: anytype, section: Section, is_final_section: bool) !void {
-    try writer.print("  .{s}", .{ section.name });
+    try writer.print("  .{s}", .{section.name});
     if (section.rom_address) |addr| {
-        try writer.print(" 0x{X}", .{ addr });
+        try writer.print(" 0x{X}", .{addr});
     }
     try writer.writeAll(" : {\n");
     try write_section_contents(writer, section, is_final_section);
     try writer.writeAll("  }");
     if (section.rom_region) |region| {
-        try writer.print(" > {s}", .{ region });
+        try writer.print(" > {s}", .{region});
     }
     try writer.writeAll("\n\n");
 }
 
 fn write_section_load(writer: anytype, section: Section, is_final_section: bool) !void {
-    try writer.print("  .{s}", .{ section.name });
+    try writer.print("  .{s}", .{section.name});
     if (section.ram_address) |addr| {
-        try writer.print(" 0x{X}", .{ addr });
+        try writer.print(" 0x{X}", .{addr});
     }
     try writer.writeAll(" :");
     if (section.rom_address) |addr| {
-        try writer.print(" AT(0x{X})", .{ addr });
+        try writer.print(" AT(0x{X})", .{addr});
     }
     try writer.writeAll(" {\n");
     try write_section_contents(writer, section, is_final_section);
-    try writer.writeAll(" }");
+    try writer.writeAll("  }");
     if (section.ram_region) |region| {
-        try writer.print(" > {s}", .{ region });
+        try writer.print(" > {s}", .{region});
     }
     if (section.rom_region) |region| {
-        try writer.print(" AT > {s}", .{ region });
+        try writer.print(" AT > {s}", .{region});
     }
     try writer.print(
         \\
@@ -190,7 +254,7 @@ fn write_section_load(writer: anytype, section: Section, is_final_section: bool)
 
 fn write_section_contents(writer: anytype, section: Section, is_final_section: bool) !void {
     var buf: [64]u8 = undefined;
-    const clean_name = try std.fmt.bufPrint(&buf, "{s}", .{ section.name });
+    const clean_name = try std.fmt.bufPrint(&buf, "{s}", .{section.name});
     for (clean_name) |*c| {
         switch (c.*) {
             'a'...'z', 'A'...'Z', '0'...'9' => {},
@@ -203,34 +267,34 @@ fn write_section_contents(writer: anytype, section: Section, is_final_section: b
         try writer.print(
             \\    . = ALIGN({});
             \\
-        , .{ alignment });
+        , .{alignment});
     }
     try writer.print(
         \\    _{s}_start = .;
         \\
-    , .{ clean_name });
+    , .{clean_name});
     for (section.contents) |entry| {
         try writer.print(
             \\    {s}
             \\
-        , .{ entry });
+        , .{entry});
     }
     if (section.end_alignment_bytes) |alignment| {
         try writer.print(
             \\    . = ALIGN({});
             \\
-        , .{ alignment });
+        , .{alignment});
     }
     if (is_final_section) {
         try writer.print(
             \\    _{s}_min = .;
             \\
-        , .{ clean_name });
+        , .{clean_name});
     } else {
         try writer.print(
             \\    _{s}_end = .;
             \\
-        , .{ clean_name });
+        , .{clean_name});
     }
 }
 
@@ -256,8 +320,10 @@ fn find_memory_region_index_by_address(address: u32, chip: Chip) !usize {
 
 const log = std.log.scoped(.generate_linkerscript);
 
-const Chip = @import("Chip.zig");
-const Core = @import("Core.zig");
-const Section = @import("Section.zig");
+const Chip = build.Chip;
+const Core = build.Core;
+const Memory_Region = build.Memory_Region;
+const Section = build.Section;
+const build = @import("build");
 const args = @import("args.zig");
 const std = @import("std");

@@ -2,17 +2,17 @@ pub const Exception = enum {};
 pub const Interrupt = enum {};
 
 pub const Handler = extern union {
-    C: *const fn () callconv(.C) void,
-    Naked: *const fn () callconv(.Naked) void,
+    c: *const fn () callconv(.c) void,
+    naked: *const fn () callconv(.naked) void,
 
     pub fn wrap(comptime function: anytype) Handler {
         const cc = @typeInfo(@TypeOf(function)).@"fn".calling_convention;
         return switch (cc) {
-            .C => .{ .C = function },
-            .Naked => .{ .Naked = function },
-            .Unspecified => .{
+            .c => .{ .c = function },
+            .naked => .{ .naked = function },
+            .auto => .{
                 .C = struct {
-                    fn wrapper() callconv(.C) void {
+                    fn wrapper() callconv(.c) void {
                         @call(.always_inline, function, .{});
                     }
                 }.wrapper,
@@ -23,19 +23,19 @@ pub const Handler = extern union {
 
     pub fn address(self: Handler) usize {
         return switch (self) {
-            .C => |ptr| @intFromEnum(ptr),
-            .Naked => |ptr| @intFromEnum(ptr),
+            .C => |ptr| @backingInt(ptr),
+            .Naked => |ptr| @backingInt(ptr),
         };
     }
 };
 
 pub fn unhandled(comptime e: Exception) Handler {
     const H = struct {
-        pub fn unhandled() callconv(.C) noreturn {
+        pub fn unhandled() callconv(.c) noreturn {
             @panic("unhandled " ++ @tagName(e));
         }
     };
-    return .{ .C = H.unhandled };
+    return .{ .c = H.unhandled };
 }
 
 pub fn is_enabled(comptime irq: Interrupt) bool {

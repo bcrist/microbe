@@ -2,7 +2,6 @@
 /// 1. Copy this file to your project.
 /// 2. Implement/update TODOs
 /// 5. Call init() at the top of your main function and update() within your main loop
-
 const std = @import("std");
 const usb = @import("microbe").usb;
 const descriptor = usb.descriptor;
@@ -201,7 +200,7 @@ pub fn get_in_buffer(ep: endpoint.Index, max_packet_size: u16) []const u8 {
     // TODO
 }
 
-pub fn handle_out_buffer(ep: endpoint.Index, data: []volatile const u8) void {
+pub fn handle_out_buffer(ep: endpoint.Index, data: []const volatile u8) void {
     _ = ep; // autofix
     _ = data; // autofix
     // TODO
@@ -214,7 +213,7 @@ pub fn handle_start_of_frame() void {
 
 /// Called when the host resets the bus
 pub fn handle_bus_reset() void {
-   // TODO
+    // TODO
 }
 
 /// Called when a set_configuration setup request is processed
@@ -260,7 +259,7 @@ fn handle_setup(setup: Setup_Packet) bool {
 /// If it returns false, endpoint 0 will be stalled.
 /// Otherwise, it is assumed that the entire remaining data, or the entire buffer (whichever is smaller)
 /// will be filled with data to send.
-/// 
+///
 /// Normally this function should make one or more calls to `device.fill_setup_in(offset, data)`,
 /// corresponding to the entire data payload, including parts that have already been sent.  The
 /// parts outside the current buffer will automatically be ignored.
@@ -271,7 +270,7 @@ pub fn fill_setup_in(setup: Setup_Packet) bool {
 }
 
 /// Return true if the setup request is recognized and the data buffer was processed.
-fn handle_setup_out_buffer(setup: Setup_Packet, offset: u16, data: []volatile const u8, last_buffer: bool) bool {
+fn handle_setup_out_buffer(setup: Setup_Packet, offset: u16, data: []const volatile u8, last_buffer: bool) bool {
     _ = setup; // autofix
     _ = offset; // autofix
     _ = data; // autofix

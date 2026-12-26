@@ -13,21 +13,20 @@
 /// Interface: class.data_interface, 2 endpoints
 /// Endpoint: data endpoint, in, bulk
 /// Endpoint: data endpoint, out, bulk
-
 pub const class = struct {
     pub const control_interface: classes.Info = .{
         .class = Class.cdc,
-        .subclass = @enumFromInt(2), // abstract control model
-        .protocol = @enumFromInt(1), // AT commands (V.250)
+        .subclass = @fromBackingInt(@intCast(2)), // abstract control model
+        .protocol = @fromBackingInt(@intCast(1)), // AT commands (V.250)
     };
     pub const data_interface: classes.Info = .{
         .class = Class.cdc_data,
         .subclass = .zero,
-        .protocol = .zero,
+        .protocol = .zero, //@fromBackingInt(0x32), // Transparent
     };
 };
 
-pub const Header_Descriptor = packed struct (u40) {
+pub const Header_Descriptor = packed struct(u40) {
     _len: u8 = @bitSizeOf(@This()) / 8,
     _kind: descriptor.Kind = interface_descriptor,
     _subkind: Descriptor_Subkind = .header,
@@ -38,7 +37,7 @@ pub const Header_Descriptor = packed struct (u40) {
     }
 };
 
-pub const Call_Management_Descriptor = packed struct (u40) {
+pub const Call_Management_Descriptor = packed struct(u40) {
     _len: u8 = @bitSizeOf(@This()) / 8,
     _kind: descriptor.Kind = interface_descriptor,
     _subkind: Descriptor_Subkind = .call_management,
@@ -52,7 +51,7 @@ pub const Call_Management_Descriptor = packed struct (u40) {
     }
 };
 
-pub const Abstract_Control_Management_Descriptor = packed struct (u32) {
+pub const Abstract_Control_Management_Descriptor = packed struct(u32) {
     _len: u8 = @bitSizeOf(@This()) / 8,
     _kind: descriptor.Kind = interface_descriptor,
     _subkind: Descriptor_Subkind = .abstract_control_management,
@@ -67,7 +66,7 @@ pub const Abstract_Control_Management_Descriptor = packed struct (u32) {
     }
 };
 
-pub const Union_Descriptor = packed struct (u40) {
+pub const Union_Descriptor = packed struct(u40) {
     _len: u8 = @bitSizeOf(@This()) / 8,
     _kind: descriptor.Kind = interface_descriptor,
     _subkind: Descriptor_Subkind = .@"union",
@@ -79,30 +78,30 @@ pub const Union_Descriptor = packed struct (u40) {
     }
 };
 
-const interface_descriptor: descriptor.Kind = @enumFromInt(0x24);
+const interface_descriptor: descriptor.Kind = @fromBackingInt(@intCast(0x24));
 
-pub const Descriptor_Subkind = enum (u8) {
+pub const Descriptor_Subkind = enum(u8) {
     header = 0,
     call_management = 1,
     abstract_control_management = 2,
     @"union" = 6,
 };
 
-pub const Line_Coding = packed struct (u56) {
+pub const Line_Coding = packed struct(u56) {
     baud_rate: u32,
-    stop_bits: enum (u8) {
+    stop_bits: enum(u8) {
         one = 0,
         one_and_half = 1,
         two = 2,
     },
-    parity: enum (u8) {
+    parity: enum(u8) {
         none = 0,
         odd = 1,
         even = 2,
         mark = 3,
         space = 4,
     },
-    data_bits: enum (u8) {
+    data_bits: enum(u8) {
         five = 5,
         six = 6,
         seven = 7,
@@ -111,13 +110,13 @@ pub const Line_Coding = packed struct (u56) {
     },
 };
 
-pub const Control_Line_State = packed struct (u16) {
+pub const Control_Line_State = packed struct(u16) {
     dtr: bool,
     rts: bool,
     _reserved: u14 = 0,
 };
 
-pub const Serial_State = packed struct (u16) {
+pub const Serial_State = packed struct(u16) {
     dcd: bool = false,
     dsr: bool = false,
     break_detected: bool = false,
@@ -140,14 +139,14 @@ pub const requests = struct {
     pub const send_break = request(0x23);
 
     fn request(comptime num: comptime_int) usb.Setup_Request_Kind {
-        return @enumFromInt(num);
+        return @fromBackingInt(@intCast(num));
     }
 };
 
 pub const notifications = struct {
     // These are sent on the communications interface's in endpoint
 
-    pub fn networkConnection(interface_index: u8, connected: bool) usb.Setup_Packet {
+    pub fn network_connection(interface_index: u8, connected: bool) usb.Setup_Packet {
         var payload: u32 = interface_index;
         payload <<= 16;
         payload |= @intFromBool(connected);
@@ -155,25 +154,25 @@ pub const notifications = struct {
             .target = .interface,
             .kind = .class,
             .direction = .in,
-            .request = @enumFromInt(0),
+            .request = @fromBackingInt(@intCast(0)),
             .payload = payload,
             .data_len = 0,
         };
     }
-    pub fn responseAvailable(interface_index: u8) usb.Setup_Packet {
+    pub fn response_available(interface_index: u8) usb.Setup_Packet {
         var payload: u32 = interface_index;
         payload <<= 16;
         return .{
             .target = .interface,
             .kind = .class,
             .direction = .in,
-            .request = @enumFromInt(1),
+            .request = @fromBackingInt(@intCast(1)),
             .payload = payload,
             .data_len = 0,
         };
     }
 
-    pub fn serialState(interface_index: u8, state: Serial_State) Serial_State_Notification {
+    pub fn serial_state(interface_index: u8, state: Serial_State) Serial_State_Notification {
         var payload: u32 = interface_index;
         payload <<= 16;
         return .{
@@ -181,190 +180,196 @@ pub const notifications = struct {
                 .target = .interface,
                 .kind = .class,
                 .direction = .in,
-                .request = @enumFromInt(0x20),
+                .request = @fromBackingInt(@intCast(0x20)),
                 .payload = payload,
                 .data_len = 2,
             },
             .state = state,
         };
     }
-    pub const Serial_State_Notification = packed struct (u80) {
+    pub const Serial_State_Notification = packed struct(u80) {
         setup: usb.Setup_Packet,
         state: Serial_State,
     };
-
 };
 
 pub const UART_Config = struct {
     communications_interface_index: u8,
-    rx_packet_size: comptime_int,
-    tx_buffer_size: comptime_int = 256,
-    rx_buffer_size: comptime_int = 128,
+    max_out_packet_size: u8,
+    max_in_packet_size: u8,
+    ignore_encapsulated_commands: bool,
+    blocking_io_timeout_frames: u11 = 100,
 };
 pub fn UART(comptime USB_Config: type, comptime config: UART_Config) type {
-    if (!std.math.isPowerOfTwo(config.tx_buffer_size)) {
-        @compileError("UART Tx buffer size must be a power of two!");
-    }
-    if (!std.math.isPowerOfTwo(config.rx_buffer_size)) {
-        @compileError("UART Rx buffer size must be a power of two!");
-    }
-
-    const log = std.log.scoped(.usb);
-
-    const Tx_FIFO = std.fifo.LinearFifo(u8, .{ .Static = config.tx_buffer_size });
-    const Rx_FIFO = std.fifo.LinearFifo(u8, .{ .Static = config.rx_buffer_size });
-
-    const Errors = struct {
-        const Read            = error { Disconnected };
-        const ReadNonBlocking = error { Would_Block };
-
-        const Write            = error { Disconnected };
-        const write_nonblocking = error { Would_Block };
-    };
-
     return struct {
-
         const Self = @This();
         pub const Data_Type = u8;
 
-        pub const Read_Error = Errors.Read;
-        pub const Reader = std.io.Reader(*Self, Read_Error, Self.read_blocking);
-
-        pub const Read_Error_Nonblocking = Errors.ReadNonBlocking;
-        pub const Reader_Nonblocking = std.io.Reader(*Self, Read_Error_Nonblocking, Self.read_nonblocking);
-
-        pub const Write_Error = Errors.Write;
-        pub const Writer = std.io.Writer(*Self, Write_Error, Self.write_blocking);
-
-        pub const Write_Error_Nonblocking = Errors.write_nonblocking;
-        pub const Writer_Nonblocking = std.io.Writer(*Self, Write_Error_Nonblocking, Self.write_nonblocking);
+        pub const Read_Error = error{WouldBlock};
+        pub const Write_Error = error{ Disconnected, WouldBlock };
 
         usb: *usb.USB(USB_Config),
-        tx: Tx_FIFO,
-        rx: Rx_FIFO,
-        received_encapsulated_command: bool,
-        dtr: bool,
-        rts: bool,
+        reader: std.Io.Reader,
+        read_error: ?Read_Error,
+        writer: std.Io.Writer,
+        write_error: ?Write_Error,
+        out_buf: [config.max_out_packet_size]u8,
+        out_buf_begin: u8,
+        out_buf_end: u8,
+        in_buf: [config.max_in_packet_size]u8,
+        in_buf_begin: u8,
+        in_buf_end: u8,
+        encapsulated_buf: []u8,
+        encapsulated: union(enum) {
+            none,
+            command: []const u8,
+            response: []const u8,
+        },
+        control_line_state: Control_Line_State,
         line_coding: Line_Coding,
+        serial_state: Serial_State,
+        last_io_activity_frame: u11,
 
-        pub fn init(usb_ptr: *usb.USB(USB_Config)) Self {
+        pub fn init(usb_ptr: *usb.USB(USB_Config), reader_buf: []u8, writer_buf: []u8, encapsulated_buf: []u8) Self {
             return .{
                 .usb = usb_ptr,
-                .tx = Tx_FIFO.init(),
-                .rx = Rx_FIFO.init(),
-                .received_encapsulated_command = false,
-                .dtr = false,
-                .rts = false,
+                .reader = .{
+                    .vtable = &reader_vtable_blocking,
+                    .buffer = reader_buf,
+                    .seek = 0,
+                    .end = 0,
+                },
+                .read_error = null,
+                .writer = .{
+                    .vtable = &writer_vtable_blocking,
+                    .buffer = writer_buf,
+                    .end = 0,
+                },
+                .write_error = null,
+                .out_buf = undefined,
+                .out_buf_begin = 0,
+                .out_buf_end = 0,
+                .in_buf = undefined,
+                .in_buf_begin = 0,
+                .in_buf_end = 0,
+                .encapsulated_buf = encapsulated_buf,
+                .encapsulated = .none,
+                .control_line_state = .{
+                    .dtr = false,
+                    .rts = false,
+                },
                 .line_coding = .{
                     .baud_rate = 0,
                     .stop_bits = .one,
                     .parity = .none,
                     .data_bits = .eight,
                 },
+                .serial_state = .{
+                    ._reserved = 1,
+                },
+                .last_io_activity_frame = usb_ptr.frame_number,
             };
         }
 
-        pub fn start(_: Self) void {}
-        pub fn stop(_: Self) void {}
-
-        pub fn deinit(self: *Self) void {
-            self.tx.deinit();
-            self.rx.deinit();
+        pub fn set_reader_mode(self: *Self, mode: microbe.IO_Overflow_Mode) microbe.IO_Overflow_Mode {
+            const prev: microbe.IO_Overflow_Mode = if (self.reader.vtable == &reader_vtable_blocking) .block else if (self.reader.vtable == &reader_vtable_nonblocking) .truncate else .err;
+            self.reader.vtable = switch (mode) {
+                .block => &reader_vtable_blocking,
+                .err => &reader_vtable_erroring,
+                .truncate => &reader_vtable_nonblocking,
+            };
+            return prev;
         }
 
-        pub fn is_rx_full(self: *Self) bool {
-            return self.rx.writableLength() < config.rx_packet_size;
+        pub fn set_writer_mode(self: *Self, mode: microbe.IO_Overflow_Mode) microbe.IO_Overflow_Mode {
+            const prev: microbe.IO_Overflow_Mode = if (self.writer.vtable == &writer_vtable_blocking) .block else if (self.writer.vtable == &writer_vtable_nonblocking) .truncate else .err;
+            self.writer.vtable = switch (mode) {
+                .block => &writer_vtable_blocking,
+                .err => &writer_vtable_erroring,
+                .truncate => &writer_vtable_nonblocking,
+            };
+            return prev;
         }
 
-        pub fn get_rx_available_count(self: *Self) usize {
-            return self.rx.readableLength();
-        }
-
-        pub fn can_read(self: *Self) bool {
-            return self.rx.readableLength() > 0;
-        }
-
-        pub fn peek(self: *Self, buffer: []Data_Type) []const Data_Type {
-            if (buffer.len == 0) return buffer[0..0];
-            var bytes = self.rx.readableSlice(0);
-            if (bytes.len > buffer.len) {
-                bytes = bytes[0..buffer.len];
+        pub fn set_dcd(self: *Self, dcd: bool) void {
+            if (dcd != self.serial_state.dcd) {
+                self.serial_state.dcd = dcd;
+                self.serial_state._reserved = 1;
             }
-            @memcpy(buffer.ptr, bytes);
-            return buffer[0..bytes.len];
         }
-
-        pub fn peek_one(self: *Self) ?Data_Type {
-            if (self.rx.count > 0) self.rx.peekItem(0) else null;
-        }
-
-        pub fn reader(self: *Self) Reader {
-            return .{ .context = self };
-        }
-
-        pub fn reader_nonblocking(self: *Self) Reader_Nonblocking {
-            return .{ .context = self };
-        }
-
-        pub fn is_tx_idle(self: *Self) bool {
-            return self.tx.readableLength() == 0;
-        }
-
-        pub fn get_tx_available_count(self: *Self) usize {
-            return self.tx.writableLength();
-        }
-
-        pub fn can_write(self: *Self) bool {
-            return self.tx.writableLength() > 0;
-        }
-
-        pub fn writer(self: *Self) Writer {
-            return .{ .context = self };
-        }
-
-        pub fn writer_nonblocking(self: *Self) Writer_Nonblocking {
-            return .{ .context = self };
-        }
-
-        fn read_blocking(self: *Self, out: []Data_Type) Read_Error!usize {
-            if (out.len == 0) return 0;
-            while (self.rx.readableLength() == 0) {
-                if (self.usb.state != .connected) return error.Disconnected;
-                self.usb.update();
+        pub fn set_dsr(self: *Self, dsr: bool) void {
+            if (dsr != self.serial_state.dsr) {
+                self.serial_state.dsr = dsr;
+                self.serial_state._reserved = 1;
             }
-
-            return self.rx.read(out);
         }
-
-        fn read_nonblocking(self: *Self, out: []Data_Type) Read_Error_Nonblocking!usize {
-            if (out.len == 0) return 0;
-            const bytes_read = self.rx.read(out);
-            return if (bytes_read == 0) error.Would_Block else bytes_read;
-        }
-
-        fn write_blocking(self: *Self, data_to_write: []const Data_Type) Write_Error!usize {
-            if (data_to_write.len == 0) return 0;
-            var bytes_to_write = self.tx.writableLength();
-            while (bytes_to_write == 0) {
-                if (self.usb.state != .connected) return error.Disconnected;
-                self.usb.update();
-                bytes_to_write = self.tx.writableLength();
+        pub fn set_ri(self: *Self, ri: bool) void {
+            if (ri != self.serial_state.ri) {
+                self.serial_state.ri = ri;
+                self.serial_state._reserved = 1;
             }
-
-            if (bytes_to_write > data_to_write.len) {
-                bytes_to_write = data_to_write.len;
-            }
-
-            self.tx.writeAssumeCapacity(data_to_write[0..bytes_to_write]);
-            return bytes_to_write;
         }
 
-        fn write_nonblocking(self: *Self, data_to_write: []const Data_Type) Write_Error_Nonblocking!usize {
-            if (data_to_write.len == 0) return 0;
-            const len = @min(data_to_write.len, self.tx.writableLength());
-            if (len == 0) return error.Would_Block;
-            self.tx.writeAssumeCapacity(data_to_write[0..len]);
-            return len;
+        pub fn notify_break_detected(self: *Self) void {
+            self.serial_state.break_detected = true;
+            self.serial_state._reserved = 1;
+        }
+        pub fn notify_framing_error(self: *Self) void {
+            self.serial_state.framing_error = true;
+            self.serial_state._reserved = 1;
+        }
+        pub fn notify_parity_error(self: *Self) void {
+            self.serial_state.parity_error = true;
+            self.serial_state._reserved = 1;
+        }
+        pub fn notify_overrun(self: *Self) void {
+            self.serial_state.overrun = true;
+            self.serial_state._reserved = 1;
+        }
+
+        pub fn ready_for_out_packet(self: *Self) bool {
+            self.last_io_activity_frame = self.usb.frame_number;
+            return self.out_buf_begin == self.out_buf_end;
+        }
+
+        pub fn ready_for_in_packet(self: *Self) bool {
+            self.last_io_activity_frame = self.usb.frame_number;
+            return self.in_buf_begin != self.in_buf_end;
+        }
+
+        pub fn notification_pending(self: *Self) bool {
+            return self.encapsulated == .response or self.serial_state._reserved != 0;
+        }
+
+        // Call this from your main loop to ensure reader/writer buffers are filled/drained as quickly as possible
+        // Ideally call just before main `usb.update();`
+        pub fn update(self: *Self) void {
+            if (self.writer.end > 0 and self.in_buf_end - self.in_buf_begin < self.in_buf.len) {
+                self.rebase_in_buf();
+                const bytes = self.append_in_buf(self.writer.buffered());
+                const end = self.writer.end;
+                if (bytes < end) {
+                    @memmove(self.writer.buffer[0 .. end - bytes], self.writer.buffer[bytes..end]);
+                    self.writer.end = end - bytes;
+                } else {
+                    self.writer.end = 0;
+                }
+            }
+            if (self.reader.end < self.reader.buffer.len and self.out_buf_end > self.out_buf_begin) {
+                const reader_bytes_available = self.reader.buffer.len - self.reader.end;
+                const out_bytes_available = self.out_buf_end - self.out_buf_begin;
+                const bytes = @min(reader_bytes_available, out_bytes_available);
+                @memcpy(self.reader.buffer[self.reader.end..][0..bytes], self.out_buf[self.out_buf_begin..][0..bytes]);
+                self.out_buf_begin += bytes;
+                self.reader.end += bytes;
+            }
+            if (self.check_io_timeout()) {
+                self.last_io_activity_frame = self.usb.frame_number -% config.blocking_io_timeout_frames;
+            }
+        }
+
+        fn check_io_timeout(self: *const Self) bool {
+            return self.usb.frame_number -% self.last_io_activity_frame > config.blocking_io_timeout_frames;
         }
 
         /// Note this implementation ignores all the optional requests.
@@ -372,12 +377,12 @@ pub fn UART(comptime USB_Config: type, comptime config: UART_Config) type {
         pub fn handle_setup(self: *Self, setup: usb.Setup_Packet) bool {
             if (setup.kind != .class or setup.target != .interface) return false;
 
-            const payload: packed struct (u32) {
+            const payload: packed struct(u32) {
                 _reserved: u16,
                 interface: u16,
             } = @bitCast(setup.payload);
             if (payload.interface != config.communications_interface_index) return false;
-            
+
             switch (setup.request) {
                 requests.send_encapsulated_command => if (setup.direction == .out) {
                     log.info("send_gencapsulated_command", .{});
@@ -385,8 +390,12 @@ pub fn UART(comptime USB_Config: type, comptime config: UART_Config) type {
                     return true;
                 },
                 requests.get_encapsulated_response => if (setup.direction == .in) {
-                    log.info("Ignoring get_gencapsulated_response", .{});
-                    self.usb.setup_transfer_in(0);
+                    log.info("get_gencapsulated_response", .{});
+                    switch (self.encapsulated) {
+                        .response => |buf| self.usb.setup_transfer_in_data(buf),
+                        .none, .command => self.usb.setup_transfer_in(0), // host is misbehaving
+                    }
+                    self.encapsulated = .none;
                     return true;
                 },
                 requests.set_line_coding => if (setup.direction == .out) {
@@ -396,17 +405,14 @@ pub fn UART(comptime USB_Config: type, comptime config: UART_Config) type {
                 },
                 requests.get_line_coding => if (setup.direction == .in) {
                     log.info("get_line_coding", .{});
-                    _ = self.usb.fill_setup_in(0, std.mem.asBytes(&self.line_coding));
-                    self.usb.setup_transfer_in(@bitSizeOf(Line_Coding) / 8);
+                    self.usb.setup_transfer_in_data(microbe.bytes(&self.line_coding));
                     return true;
                 },
                 requests.set_control_line_state => if (setup.direction == .out) {
                     log.info("set_control_line_state", .{});
                     self.usb.setup_transfer_in(0);
                     const value: u16 = @truncate(setup.payload);
-                    const state: Control_Line_State = @bitCast(value);
-                    self.dtr = state.dtr;
-                    self.rts = state.rts;
+                    self.control_line_state = @bitCast(value);
                     return true;
                 },
                 else => {},
@@ -414,17 +420,26 @@ pub fn UART(comptime USB_Config: type, comptime config: UART_Config) type {
             return false;
         }
 
-        pub fn handle_setup_out_buffer(self: *Self, setup: usb.Setup_Packet, offset: u16, data: []volatile const u8, final_buffer: bool) bool {
+        pub fn handle_setup_out_buffer(self: *Self, setup: usb.Setup_Packet, offset: u16, data: []const volatile u8, final_buffer: bool) bool {
             if (setup.kind != .class) return false;
             switch (setup.request) {
                 requests.send_encapsulated_command => {
-                    self.received_encapsulated_command = true;
+                    const buf = self.encapsulated_buf[0..@min(self.encapsulated_buf.len, offset + data.len)];
+                    @memcpy(buf[@min(buf.len, offset)..], data.ptr);
+                    if (final_buffer) {
+                        if (config.ignore_encapsulated_commands) {
+                            self.encapsulated = .{ .response = "" };
+                        } else {
+                            self.encapsulated = .{ .command = self.encapsulated_buf[0..@min(self.encapsulated_buf.len, setup.data_len)] };
+                        }
+                        log.debug("received encapsulated command: {X}", .{buf});
+                    }
                     return true;
                 },
                 requests.set_line_coding => {
-                    if (offset == 0 and data.len == @bitSizeOf(Line_Coding) / 8 and final_buffer == true) {
-                        @memcpy(std.mem.asBytes(&self.line_coding).ptr, @volatileCast(data));
-                        log.debug("line coding updated: {any}", .{ self.line_coding });
+                    if (offset == 0 and data.len == microbe.size_bytes_exact(Line_Coding) and final_buffer == true) {
+                        @memcpy(microbe.bytes(&self.line_coding).ptr, @volatileCast(data));
+                        log.debug("line coding updated: {any}", .{self.line_coding});
                     }
                     return true;
                 },
@@ -432,15 +447,260 @@ pub fn UART(comptime USB_Config: type, comptime config: UART_Config) type {
             }
         }
 
-        pub fn handle_out_buffer(self: *Self, data: []volatile const u8) void {
-            self.rx.writeAssumeCapacity(@volatileCast(data));
-        }
-        pub fn fill_in_buffer(self: *Self, data: []u8) u16 {
-            return @intCast(self.tx.read(data));
+        pub fn handle_out_buffer(self: *Self, data: []const volatile u8) void {
+            std.debug.assert(self.out_buf_begin == self.out_buf_end);
+            std.debug.assert(data.len <= config.max_out_packet_size);
+            @memcpy(self.out_buf[0..data.len], data);
+            self.out_buf_begin = 0;
+            self.out_buf_end = @intCast(data.len);
         }
 
+        pub fn get_in_buffer(self: *Self, max_bytes: u16) []const u8 {
+            const bytes = @min(max_bytes, self.in_buf_end - self.in_buf_begin);
+            const buf = self.in_buf[self.in_buf_begin..][0..bytes];
+            self.in_buf_begin += bytes;
+            return buf;
+        }
+
+        pub fn fill_notification_buffer(self: *Self, data: []u8) u16 {
+            if (self.serial_state._reserved != 0) {
+                self.serial_state._reserved = 0;
+                const result = usb.cdc_acm.notifications.serial_state(config.communications_interface_index, self.serial_state);
+                std.debug.assert(data.len >= @sizeOf(@TypeOf(result)));
+                @memcpy(data.ptr, microbe.bytes(&result));
+                self.serial_state.break_detected = false;
+                self.serial_state.framing_error = false;
+                self.serial_state.parity_error = false;
+                self.serial_state.overrun = false;
+                return microbe.size_bytes_exact(@TypeOf(result));
+            } else if (self.encapsulated == .response) {
+                const result = usb.cdc_acm.notifications.response_available(config.communications_interface_index);
+                std.debug.assert(data.len >= @sizeOf(@TypeOf(result)));
+                @memcpy(data.ptr, microbe.bytes(&result));
+                return microbe.size_bytes_exact(@TypeOf(result));
+            }
+            return 0;
+        }
+
+        const reader_vtable_blocking: std.Io.Reader.VTable = .{
+            .stream = &stream_blocking,
+        };
+        fn stream_blocking(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+            const self: *@This() = @alignCast(@fieldParentPtr("reader", r));
+
+            while (self.out_buf_begin == self.out_buf_end) {
+                if (self.usb.state == .disconnected or self.check_io_timeout()) {
+                    return error.EndOfStream;
+                }
+                self.usb.update();
+            }
+
+            const buf = limit.slice(self.out_buf[self.out_buf_begin..self.out_buf_end]);
+            const bytes_written = try w.write(buf);
+            self.out_buf_begin = @intCast(self.out_buf_begin + bytes_written);
+            return bytes_written;
+        }
+
+        const reader_vtable_erroring: std.Io.Reader.VTable = .{
+            .stream = &stream_erroring,
+        };
+        fn stream_erroring(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+            const self: *@This() = @alignCast(@fieldParentPtr("reader", r));
+
+            while (self.out_buf_begin == self.out_buf_end) {
+                self.read_err = error.WouldBlock;
+                return error.ReadFailed;
+            }
+
+            const buf = limit.slice(self.out_buf[self.out_buf_begin..self.out_buf_end]);
+            const bytes_written = try w.write(buf);
+            self.out_buf_begin = @intCast(self.out_buf_begin + bytes_written);
+            return bytes_written;
+        }
+
+        const reader_vtable_nonblocking: std.Io.Reader.VTable = .{
+            .stream = &stream_nonblocking,
+        };
+        fn stream_nonblocking(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+            const self: *@This() = @alignCast(@fieldParentPtr("reader", r));
+
+            if (self.in_buf_begin == self.in_buf_end) {
+                return error.EndOfStream;
+            }
+
+            const buf = limit.slice(self.out_buf[self.out_buf_begin..self.out_buf_end]);
+            const bytes_written = try w.write(buf);
+            self.out_buf_begin = @intCast(self.out_buf_begin + bytes_written);
+            return bytes_written;
+        }
+
+        const writer_vtable_blocking: std.Io.Writer.VTable = .{
+            .drain = &drain_blocking,
+        };
+        fn drain_blocking(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+            const self: *@This() = @alignCast(@fieldParentPtr("writer", w));
+
+            var buffered = w.buffered();
+            defer {
+                @memmove(w.buffer[0..buffered.len], buffered);
+                w.end = buffered.len;
+            }
+            while (buffered.len > 0) {
+                while (self.in_buf_end == self.in_buf.len and self.in_buf_begin != self.in_buf_end) {
+                    if (self.usb.state == .disconnected or self.check_io_timeout()) {
+                        self.write_error = error.Disconnected;
+                        return error.WriteFailed;
+                    }
+                    self.usb.update();
+                }
+                self.rebase_in_buf();
+                buffered = buffered[self.append_in_buf(buffered)..];
+            }
+
+            if (data.len == 1 and (data[0].len == 0 or splat == 0)) return 0;
+
+            while (self.in_buf_end == self.in_buf.len and self.in_buf_begin != self.in_buf_end) {
+                if (self.usb.state == .disconnected or self.check_io_timeout()) {
+                    self.write_error = error.Disconnected;
+                    return error.WriteFailed;
+                }
+                self.usb.update();
+            }
+            self.rebase_in_buf();
+
+            var bytes_written: usize = 0;
+            for (data[0 .. data.len - 1]) |buf| {
+                const bytes = self.append_in_buf(buf);
+                if (bytes == 0) return bytes_written;
+                bytes_written += bytes;
+            }
+
+            const splat_data = data[data.len - 1];
+            if (splat_data.len > 0) {
+                for (0..splat) |_| {
+                    const bytes = self.append_in_buf(splat_data);
+                    if (bytes == 0) return bytes_written;
+                    bytes_written += bytes;
+                }
+            }
+
+            return bytes_written;
+        }
+
+        const writer_vtable_erroring: std.Io.Writer.VTable = .{
+            .drain = &drain_erroring,
+        };
+        fn drain_erroring(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+            const self: *@This() = @alignCast(@fieldParentPtr("writer", w));
+
+            var buffered = w.buffered();
+            defer {
+                @memmove(w.buffer[0..buffered.len], buffered);
+                w.end = buffered.len;
+            }
+            if (buffered.len > 0) {
+                if (self.in_buf_end == self.in_buf.len and self.in_buf_begin != self.in_buf_end) {
+                    self.write_error = error.WouldBlock;
+                    return error.WriteFailed;
+                }
+                self.rebase_in_buf();
+                buffered = buffered[self.append_in_buf(buffered)..];
+                if (buffered.len > 0) {
+                    self.write_error = error.WouldBlock;
+                    return error.WriteFailed;
+                }
+            }
+
+            if (data.len == 1 and (data[0].len == 0 or splat == 0)) return 0;
+
+            if (self.in_buf_end == self.in_buf.len and self.in_buf_begin != self.in_buf_end) {
+                self.write_error = error.WouldBlock;
+                return error.WriteFailed;
+            }
+            self.rebase_in_buf();
+
+            var bytes_written: usize = 0;
+            for (data[0 .. data.len - 1]) |buf| {
+                const bytes = self.append_in_buf(buf);
+                if (bytes == 0) return bytes_written;
+                bytes_written += bytes;
+            }
+
+            const splat_data = data[data.len - 1];
+            if (splat_data.len > 0) {
+                for (0..splat) |_| {
+                    const bytes = self.append_in_buf(splat_data);
+                    if (bytes == 0) return bytes_written;
+                    bytes_written += bytes;
+                }
+            }
+
+            return bytes_written;
+        }
+
+        const writer_vtable_nonblocking: std.Io.Writer.VTable = .{
+            .drain = &drain_nonblocking,
+        };
+        fn drain_nonblocking(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+            const self: *@This() = @alignCast(@fieldParentPtr("writer", w));
+
+            if (w.end > 0) {
+                self.rebase_in_buf();
+                self.append_in_buf_or_discard(w.buffered());
+                w.end = 0;
+            }
+
+            if (data.len == 1 and (data[0].len == 0 or splat == 0)) return 0;
+
+            self.rebase_in_buf();
+
+            var bytes_written: usize = 0;
+            for (data[0 .. data.len - 1]) |buf| {
+                self.append_in_buf_or_discard(buf);
+                bytes_written += buf.len;
+            }
+
+            const splat_data = data[data.len - 1];
+            if (splat_data.len > 0) {
+                for (0..splat) |_| {
+                    self.append_in_buf_or_discard(splat_data);
+                    bytes_written += splat_data.len;
+                }
+            }
+
+            return bytes_written;
+        }
+
+        fn rebase_in_buf(self: *@This()) void {
+            if (self.in_buf_begin == self.in_buf_end) {
+                self.in_buf_begin = 0;
+                self.in_buf_end = 0;
+            } else if (self.in_buf_begin > 0) {
+                const bytes = self.in_buf_end - self.in_buf_begin;
+                @memmove(self.in_buf[0..bytes], self.in_buf[self.in_buf_begin..self.in_buf_end]);
+                self.in_buf_begin = 0;
+                self.in_buf_end = bytes;
+            }
+        }
+
+        fn append_in_buf(self: *@This(), buf: []const u8) usize {
+            const in = self.in_buf[self.in_buf_end..];
+            const bytes = @min(in.len, buf.len);
+            @memcpy(in[0..bytes], buf[0..bytes]);
+            self.in_buf_end += @intCast(bytes);
+            return bytes;
+        }
+
+        fn append_in_buf_or_discard(self: *@This(), buf: []const u8) void {
+            const in = self.in_buf[self.in_buf_end..];
+            const bytes = @min(in.len, buf.len);
+            @memcpy(in[0..bytes], buf[0..bytes]);
+            self.in_buf_end += @intCast(bytes);
+        }
     };
 }
+
+const log = std.log.scoped(.cdc_acm);
 
 const Class = classes.Class;
 const Subclass = classes.Subclass;
@@ -448,4 +708,5 @@ const Protocol = classes.Protocol;
 const classes = @import("classes.zig");
 const descriptor = @import("descriptor.zig");
 const usb = @import("../usb.zig");
+const microbe = @import("../microbe.zig");
 const std = @import("std");

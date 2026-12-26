@@ -16,9 +16,7 @@ pub fn is_align4(self: Section) bool {
 pub fn keep_rom_section(comptime name: []const u8, comptime rom_region: []const u8) Section {
     return .{
         .name = name,
-        .contents = &.{
-            "KEEP(*(." ++ name ++ "*))"
-        },
+        .contents = &.{"KEEP(*(." ++ name ++ "*))"},
         .rom_region = rom_region,
     };
 }
@@ -26,9 +24,7 @@ pub fn keep_rom_section(comptime name: []const u8, comptime rom_region: []const 
 pub fn rom_section(comptime name: []const u8, comptime rom_region: []const u8) Section {
     return .{
         .name = name,
-        .contents = &.{
-            "*(." ++ name ++ "*)"
-        },
+        .contents = &.{"*(." ++ name ++ "*)"},
         .rom_region = rom_region,
     };
 }
@@ -36,9 +32,7 @@ pub fn rom_section(comptime name: []const u8, comptime rom_region: []const u8) S
 pub fn initialized_ram_section(comptime name: []const u8, comptime rom_region: []const u8, comptime ram_region: []const u8) Section {
     return .{
         .name = name,
-        .contents = &.{
-            "*(." ++ name ++ "*)"
-        },
+        .contents = &.{"*(." ++ name ++ "*)"},
         .rom_region = rom_region,
         .ram_region = ram_region,
     };
@@ -47,9 +41,7 @@ pub fn initialized_ram_section(comptime name: []const u8, comptime rom_region: [
 pub fn uninitialized_ram_section(comptime name: []const u8, comptime ram_region: []const u8) Section {
     return .{
         .name = name,
-        .contents = &.{
-            "*(." ++ name ++ "*)"
-        },
+        .contents = &.{"*(." ++ name ++ "*)"},
         .ram_region = ram_region,
     };
 }
@@ -57,9 +49,7 @@ pub fn uninitialized_ram_section(comptime name: []const u8, comptime ram_region:
 pub fn zeroed_ram_section(comptime name: []const u8, comptime ram_region: []const u8) Section {
     return .{
         .name = name,
-        .contents = &.{
-            "*(." ++ name ++ "*)"
-        },
+        .contents = &.{"*(." ++ name ++ "*)"},
         .ram_region = ram_region,
         .init_value = 0,
     };
@@ -98,11 +88,11 @@ pub fn default_heap_section() Section {
 }
 
 pub fn stack_section(comptime name: []const u8, comptime ram_region: []const u8, comptime stack_size: usize) Section {
-    const aligned_stack_size = std.mem.alignForward(usize, stack_size, 8);
+    const aligned_stack_size = comptime std.mem.alignForward(usize, stack_size, 8);
     return .{
         .name = name,
         .contents = &.{
-            std.fmt.comptimePrint(". = . + {};", .{ aligned_stack_size }),
+            std.fmt.comptimePrint(". = . + {};", .{aligned_stack_size}),
         },
         .start_alignment_bytes = 8,
         .end_alignment_bytes = null,

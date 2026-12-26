@@ -1,4 +1,4 @@
-pub const Kind = enum (u8) {
+pub const Kind = enum(u8) {
     device = 0x01,
     configuration = 0x02,
     string = 0x03,
@@ -6,23 +6,19 @@ pub const Kind = enum (u8) {
     endpoint = 0x05, // not directly queried; sent with configuration descriptor
     device_qualifier = 0x06,
     interface_association = 0x0B,
-    _
+    _,
 };
 
-pub const Version = packed struct (u16) {
+pub const Version = packed struct(u16) {
     rev: u4 = 0,
     minor: u4 = 0,
     major: u8,
 };
 
-pub const USB_Version = enum (u16) {
-    usb_1_1 = @bitCast(Version{ .major = 1, .minor = 1 }),
-    usb_2_0 = @bitCast(Version{ .major = 2 }),
-    _
-};
+pub const USB_Version = enum(u16) { usb_1_1 = @bitCast(Version{ .major = 1, .minor = 1 }), usb_2_0 = @bitCast(Version{ .major = 2 }), _ };
 
-pub const Device = packed struct (u144) {
-    _len: u8 = @bitSizeOf(Device) / 8,
+pub const Device = packed struct(u144) {
+    _len: u8 = microbe.size_bytes_exact(u144),
     _kind: Kind = .device,
 
     usb_version: USB_Version,
@@ -37,13 +33,13 @@ pub const Device = packed struct (u144) {
     configuration_count: u8,
 
     pub fn as_bytes(self: *const @This()) []const u8 {
-        return bytes(self);
+        return microbe.bytes(self);
     }
 };
 
 // A subset of the full device descriptor
-pub const Device_Qualifier = packed struct (u80) {
-    _len: u8 = @bitSizeOf(Device_Qualifier) / 8,
+pub const Device_Qualifier = packed struct(u80) {
+    _len: u8 = microbe.size_bytes_exact(u80),
     _kind: Kind = .device_qualifier,
 
     usb_version: USB_Version,
@@ -53,12 +49,12 @@ pub const Device_Qualifier = packed struct (u80) {
     _reserved: u8 = 0,
 
     pub fn as_bytes(self: *const @This()) []const u8 {
-        return bytes(self);
+        return microbe.bytes(self);
     }
 };
 
-pub const Configuration = packed struct (u72) {
-    _len: u8 = @bitSizeOf(Configuration) / 8,
+pub const Configuration = packed struct(u72) {
+    _len: u8 = microbe.size_bytes_exact(u72),
     _kind: Kind = .configuration,
 
     /// Total length of all descriptors in this configuration, concatenated.
@@ -75,13 +71,13 @@ pub const Configuration = packed struct (u72) {
     max_current_ma_div2: u8,
 
     pub fn as_bytes(self: *const @This()) []const u8 {
-        return bytes(self);
+        return microbe.bytes(self);
     }
 };
 
 // Note when using this, the device should use `classes.iad_device` instead of `classes.composite_device`
-pub const Interface_Association = packed struct (u64) {
-    _len: u8 = @bitSizeOf(Interface_Association) / 8,
+pub const Interface_Association = packed struct(u64) {
+    _len: u8 = microbe.size_bytes_exact(u64),
     _kind: Kind = .interface_association,
 
     first_interface: u8,
@@ -90,12 +86,12 @@ pub const Interface_Association = packed struct (u64) {
     name: String_ID,
 
     pub fn as_bytes(self: *const @This()) []const u8 {
-        return bytes(self);
+        return microbe.bytes(self);
     }
 };
 
-pub const Interface = packed struct (u72) {
-    _len: u8 = @bitSizeOf(Interface) / 8,
+pub const Interface = packed struct(u72) {
+    _len: u8 = microbe.size_bytes_exact(u72),
     _kind: Kind = .interface,
 
     number: u8,
@@ -113,17 +109,17 @@ pub const Interface = packed struct (u72) {
             .alternate_setting = if (@hasDecl(info, "alternate_setting")) info.alternate_setting else 0,
             .endpoint_count = @intCast(info.endpoints.len),
             .class = info.class,
-            .name = if (@hasDecl(info, "name")) info.name else @enumFromInt(0),
+            .name = if (@hasDecl(info, "name")) info.name else @fromBackingInt(@intCast(0)),
         };
     }
 
     pub fn as_bytes(self: *const @This()) []const u8 {
-        return bytes(self);
+        return microbe.bytes(self);
     }
 };
 
-pub const Endpoint = packed struct (u56) {
-    _len: u8 = @bitSizeOf(Endpoint) / 8,
+pub const Endpoint = packed struct(u56) {
+    _len: u8 = microbe.size_bytes_exact(u56),
     _kind: Kind = .endpoint,
 
     address: endpoint.Address,
@@ -146,7 +142,7 @@ pub const Endpoint = packed struct (u56) {
     }
 
     pub fn as_bytes(self: *const @This()) []const u8 {
-        return bytes(self);
+        return microbe.bytes(self);
     }
 };
 
@@ -155,15 +151,7 @@ pub const ID = struct {
     index: u8,
 };
 
-pub const String_ID = enum (u8) {
-    languages = 0,
-    manufacturer_name = 1,
-    product_name = 2,
-    serial_number = 3,
-    default_configuration_name = 4,
-    default_interface_name = 5,
-    _
-};
+pub const String_ID = enum(u8) { languages = 0, manufacturer_name = 1, product_name = 2, serial_number = 3, default_configuration_name = 4, default_interface_name = 5, _ };
 
 pub fn String(comptime utf8: []const u8) type {
     const utf16_len = (std.unicode.calcUtf16LeLen(utf8) catch unreachable);
@@ -171,12 +159,12 @@ pub fn String(comptime utf8: []const u8) type {
     _ = comptime std.unicode.utf8ToUtf16Le(&utf16, utf8) catch unreachable;
 
     return extern struct {
-        _len: u8 = @bitSizeOf(@This()) / 8,
+        _len: u8 = @sizeOf(@This()),
         _kind: Kind = .string,
         data: [utf16_len]u16 = utf16,
 
         pub fn as_bytes(self: *const @This()) []const u8 {
-            return bytes(self);
+            return microbe.bytes(self);
         }
     };
 }
@@ -187,17 +175,17 @@ pub fn Supported_Languages(comptime languages: []const Language) type {
     const ptr: *const [len]Language = @ptrCast(languages);
 
     return extern struct {
-        _len: u8 = @bitSizeOf(@This()) / 8,
+        _len: u8 = @sizeOf(@This()),
         _kind: Kind = .string,
         data: [len]Language = ptr.*,
 
         pub fn as_bytes(self: *const @This()) []const u8 {
-            return bytes(self);
+            return microbe.bytes(self);
         }
     };
 }
 
-pub const Language = enum (u16) {
+pub const Language = enum(u16) {
     afrikaans = 0x0436,
     albanian = 0x041c,
     arabic_saudi_arabia = 0x0401,
@@ -350,23 +338,8 @@ pub const Language = enum (u16) {
     _,
 };
 
-/// @sizeOf() and std.mem.asBytes() have some issues with
-/// packed structs...
-/// 
-/// They round the backing integer size up to a multiple of
-/// the native word size (usually 4 bytes) which often causes
-/// it to add extra bytes on the end.
-/// 
-/// This function makes sure those are sliced off.
-fn bytes(descriptor: anytype) []const u8 {
-    const bit_size = @bitSizeOf(@TypeOf(descriptor.*));
-    comptime std.debug.assert((bit_size & 7) == 0);
-    return std.mem.asBytes(descriptor)[0 .. bit_size / 8];
-}
-
-pub const as_bytes = bytes;
-
 const endpoint = @import("endpoint.zig");
 const classes = @import("classes.zig");
 const chip = @import("chip");
+const microbe = @import("../microbe.zig");
 const std = @import("std");

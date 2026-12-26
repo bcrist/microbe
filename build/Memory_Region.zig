@@ -10,7 +10,7 @@ pub const Access_Type = enum {
 };
 
 pub fn access_mode(what: anytype) std.EnumSet(Access_Type) {
-    var access = std.EnumSet(Access_Type) {};
+    var access = std.EnumSet(Access_Type){};
     inline for (what) |t| {
         access.insert(t);
     }
@@ -22,7 +22,7 @@ pub fn rom(name: []const u8, offset: usize, length: usize) Memory_Region {
         .offset = offset,
         .length = length,
         .name = name,
-        .access = access_mode(.{ .readable }),
+        .access = access_mode(.{.readable}),
     };
 }
 

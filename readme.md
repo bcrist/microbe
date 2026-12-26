@@ -1,32 +1,13 @@
+TODO: mmio.get_bit_mask: support tuples of enum literals to set all bits corresponding to two or more fields
+
 # Microbe
 
 Microbe is a framework for developing embedded firmware in Zig, primarily targeting small 32-bit architectures like ARM Cortex-M0.  Some parts were originally based on [microzig](https://github.com/ZigEmbeddedGroup/microzig), but there were a few things about microzig that I didn't like (at least at the time).  It has been a long time and I have not kept up with microzig so I expect there are many significant differences at this point.
 
-## Building
-Add the main microbe dependency to your project:
-```bash
-zig fetch --save https://github.com/bcrist/microbe
-```
-
-Add a chip implementation dependency to your project:
-```bash
-zig fetch --save https://github.com/bcrist/microbe-rpi
-```
-
-Set up your `build.zig`:
-```zig
-const microbe = @import("microbe");
-const std = @import("std");
-
-pub fn build(b: *std.Build) void {
-    microbe.addExecutable(.{
-        .root_module = b.path("..."),
-        .chip = ...
-    });
-}
-```
-
-See the examples in a chip implementation repo for more specific setup for a particular target.
+## Usage
+Generally you should not use this repository directly.  Instead, add one of the architecture-specific chip implementations as a dependency:
+    * [RP2040/RP2350](https://codeberg.org/bcrist/microbe-rpi)
+    * [STM32](https://github.com/microbe-stm32) (regressed)
 
 ## Conventions
 All chip implementations should implement the symbols found in `template/chip.zig`.  Implementations are free to provide additional functionality, but if firmware can be written using only these "public" APIs then it should be relatively easy to port between different chips.
@@ -39,7 +20,7 @@ Chip implementations should look for an `interrupts` struct in the root source f
 ### Clock & Power Configuration
 Chip implementations should provide a struct `chip.clocks.Config` which allows configuration of all the major clock domains on the chip.  The exact format will depend on the details of the architecture, but for every major clock domain in the chip, the clock config should have a field:
 ```zig
-    xxx_frequency_hz: comptime_int
+    xxx_frequency: microbe.Frequency
 ```
 
 Where `xxx` is the name of the clock domain.  A frequency of 0 Hz should be considered to mean "clock disabled".  If a clock domain is sourced from another clock, it should additionally have a field:
@@ -57,7 +38,7 @@ Chip implementations should also provide `chip.clocks.get_config()` to provide a
 The clock config struct may also contain fields for configuring low-power modes or other power-related features.
 
 ### UARTs
-Chip implementations may provide one or more UART implementations that allow `std.io.Reader`/`std.io.Writer` streams to be used.  If there is only one implementation, `chip.uart.UART` should be a function that takes a comptime configuration struct and returns an implementation struct.  Multiple implementations may be provided via separate constructor functions.
+Chip implementations may provide one or more UART implementations that allow `std.Io.Reader`/`std.Io.Writer` streams to be used.  If there is only one implementation, `chip.uart.UART` should be a function that takes a comptime configuration struct and returns an implementation struct.  Multiple implementations may be provided via separate constructor functions.
 
 The recommended names and types for some common configuration options are:
 
@@ -109,7 +90,7 @@ Implementations that have reception capability should provide:
 
     const Read_Error
     last_read_error: ?Read_Error
-    reader: std.io.Reader
+    reader: std.Io.Reader
 
 `Read_Error` usually consists of some subset of:
 
@@ -139,6 +120,6 @@ Implementations that have transmission capability should provide:
 
     const Write_Error
     last_write_error: ?Write_Error
-    writer: std.io.Writer
+    writer: std.Io.Writer
 
 Some implementations may require additional functions, e.g. to handle interrupts.

@@ -1,10 +1,8 @@
 name: []const u8,
-dependency_name: []const u8,
-module_name: []const u8,
 core: Core,
 memory_regions: []const Memory_Region,
 single_threaded: bool = true,
-entry_point: []const u8 = "_boot2",
+entry_point: []const u8 = "_start",
 extra_config: []const Extra_Option = &.{},
 
 pub const Extra_Option = struct {

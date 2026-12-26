@@ -7,20 +7,20 @@ pub const class = struct {
 
     pub const boot_keyboard: classes.Info = .{
         .class = Class.hid,
-        .subclass = @enumFromInt(1),
-        .protocol = @enumFromInt(1),
+        .subclass = @fromBackingInt(@intCast(1)),
+        .protocol = @fromBackingInt(@intCast(1)),
     };
 
     pub const boot_mouse: classes.Info = .{
         .class = Class.hid,
-        .subclass = @enumFromInt(1),
-        .protocol = @enumFromInt(2),
+        .subclass = @fromBackingInt(@intCast(1)),
+        .protocol = @fromBackingInt(@intCast(2)),
     };
 };
 
-pub const hid_descriptor: descriptor.Kind = @enumFromInt(0x21);
-pub const report_descriptor: descriptor.Kind = @enumFromInt(0x22);
-pub const physical_descriptor: descriptor.Kind = @enumFromInt(0x23);
+pub const hid_descriptor: descriptor.Kind = @fromBackingInt(@intCast(0x21));
+pub const report_descriptor: descriptor.Kind = @fromBackingInt(@intCast(0x22));
+pub const physical_descriptor: descriptor.Kind = @fromBackingInt(@intCast(0x23));
 
 pub const requests = struct {
     pub const get_report = request(0x1);
@@ -31,7 +31,7 @@ pub const requests = struct {
     pub const set_protocol = request(0xB);
 
     // Used for get_report and set_report
-    pub const Report_Payload = packed struct (u32) {
+    pub const Report_Payload = packed struct(u32) {
         report_id: u8,
         report_kind: enum(u8) {
             input = 1,
@@ -43,20 +43,20 @@ pub const requests = struct {
     };
 
     // Used for get_idle and set_idle
-    pub const Idle_Payload = packed struct (u32) {
+    pub const Idle_Payload = packed struct(u32) {
         report_id: u8,
         interval: Idle_Interval, // for get_idle, this is in the data phase
         interface: u16,
     };
 
     // Used for get_protocol and set_protocol
-    pub const Protocol_Payload = packed struct (u32) {
+    pub const Protocol_Payload = packed struct(u32) {
         protocol: u16, // for get_protocol, this is in the data phase
         interface: u16,
     };
 
     fn request(comptime num: comptime_int) usb.Setup_Request_Kind {
-        return @enumFromInt(num);
+        return @fromBackingInt(@intCast(num));
     }
 };
 
@@ -68,31 +68,26 @@ pub const Idle_Interval = enum(u8) {
 };
 
 pub const Input_Reporter_Config = struct {
-    max_buffer_size: usize,
     interface_index: u8,
     report_id: u8,
     default_idle_interval: Idle_Interval,
 };
 pub fn Input_Reporter(comptime Usb_Config_Type: type, comptime Report: type, comptime config: Input_Reporter_Config) type {
-    if (!std.math.isPowerOfTwo(config.max_buffer_size)) {
-        @compileError("Buffer size must be a power of two!");
-    }
-    const report_bytes = @bitSizeOf(Report) / 8;
-    const Fifo = std.fifo.LinearFifo(Report, .{ .Static = config.max_buffer_size });
+    const report_bytes = microbe.size_bytes_exact(Report);
     return struct {
         const Self = @This();
         pub const Input_Report = Report;
 
         usb: *usb.USB(Usb_Config_Type),
-        queue: Fifo = Fifo.init(),
+        queue: std.Deque(Report),
         last_report: Report,
         idle_interval: Idle_Interval,
         idle_timer: u8 = 0,
 
-        pub fn init(usb_ptr: *usb.USB(Usb_Config_Type)) Self {
+        pub fn init(usb_ptr: *usb.USB(Usb_Config_Type), buf: []Report) Self {
             return .{
                 .usb = usb_ptr,
-                .queue = Fifo.init(),
+                .queue = .initBuffer(buf),
                 .last_report = .{},
                 .idle_interval = config.default_idle_interval,
                 .idle_timer = 0,
@@ -113,33 +108,23 @@ pub fn Input_Reporter(comptime Usb_Config_Type: type, comptime Report: type, com
 
         pub fn push(self: *Self, rpt: Report) void {
             if (!std.meta.eql(rpt, self.tail())) {
-                while (self.queue.writableLength() == 0) {
+                while (self.queue.buffer.len <= self.queue.len) {
                     if (self.usb.state != .connected) {
                         log.warn("Discarding input report; FIFO is full and USB is disconnected", .{});
                         return;
                     }
                     self.usb.update();
                 }
-                self.queue.writeItemAssumeCapacity(rpt);
+                self.queue.pushBackAssumeCapacity(rpt);
             }
         }
 
         pub fn tail(self: *Self) Report {
-            if (self.queue.readableLength() == 0) {
-                return self.last_report;
-            }
-            var last_index = self.queue.head + self.queue.count - 1;
-            last_index &= self.queue.buf.len - 1;
-            return self.queue.buf[last_index];
+            return self.queue.back() orelse self.last_report;
         }
 
         pub fn tail_ptr(self: *Self) ?*Report {
-            if (self.queue.readableLength() == 0) {
-                return null;
-            }
-            var last_index = self.queue.head + self.queue.count - 1;
-            last_index &= self.queue.buf.len - 1;
-            return &self.queue.buf[last_index];
+            return self.queue.backPtr();
         }
 
         pub fn handle_start_of_frame(self: *Self) void {
@@ -148,21 +133,21 @@ pub fn Input_Reporter(comptime Usb_Config_Type: type, comptime Report: type, com
         }
 
         pub fn is_endpoint_ready(self: *Self) bool {
-            if (self.queue.readableLength() > 0) return true;
+            if (self.queue.len > 0) return true;
             const interval = self.idle_interval;
             if (interval == .infinite) return false;
-            return self.idle_timer / 4 >= @intFromEnum(interval);
+            return self.idle_timer / 4 >= @backingInt(interval);
         }
 
         pub fn get_in_buffer(self: *Self) []const u8 {
             var buf: []const u8 = undefined;
-            if (self.queue.readItem()) |next_report| {
+            if (self.queue.popFront()) |next_report| {
                 self.last_report = next_report;
                 buf = std.mem.asBytes(&self.last_report)[0..report_bytes];
-                log.debug("Input_Reporter {} report {}: {}", .{
+                log.debug("Input_Reporter {} report {}: {X}", .{
                     config.interface_index,
                     config.report_id,
-                    std.fmt.fmtSliceHexUpper(buf),
+                    buf,
                 });
             } else {
                 buf = std.mem.asBytes(&self.last_report)[0..report_bytes];
@@ -203,10 +188,10 @@ pub fn Input_Reporter(comptime Usb_Config_Type: type, comptime Report: type, com
                     const payload: requests.Report_Payload = @bitCast(setup.payload);
                     if (payload.interface == config.interface_index and payload.report_id == config.report_id and payload.report_kind == .input) {
                         const buf = std.mem.asBytes(&self.last_report)[0..report_bytes];
-                        log.debug("Input_Reporter {} get_report {}: {}", .{
+                        log.debug("Input_Reporter {} get_report {}: {X}", .{
                             config.interface_index,
                             config.report_id,
-                            std.fmt.fmtSliceHexUpper(buf),
+                            buf,
                         });
                         self.usb.setup_transfer_in_data(buf);
                         return true;
@@ -224,8 +209,8 @@ pub const Callback_Input_Reporter_Config = struct {
     report_id: u8,
 };
 
-pub fn Callback_Input_Reporter(comptime Usb_Config_Type: type, comptime Report: type, comptime callback: *const fn() Report, comptime config: Callback_Input_Reporter_Config) type {
-    const report_bytes = @bitSizeOf(Report) / 8;
+pub fn Callback_Input_Reporter(comptime Usb_Config_Type: type, comptime Report: type, comptime callback: *const fn () Report, comptime config: Callback_Input_Reporter_Config) type {
+    const report_bytes = microbe.size_bytes_exact(Report);
     return struct {
         const Self = @This();
         pub const Input_Report = Report;
@@ -313,7 +298,7 @@ pub const Output_Report_Config = struct {
     report_id: u8,
 };
 pub fn Output_Reporter(comptime Usb_Config_Type: type, comptime Report: type, comptime config: Output_Report_Config) type {
-    const report_bytes = @bitSizeOf(Report) / 8;
+    const report_bytes = microbe.size_bytes_exact(Report);
     return struct {
         const Self = @This();
         pub const Output_Report = Report;
@@ -346,10 +331,10 @@ pub fn Output_Reporter(comptime Usb_Config_Type: type, comptime Report: type, co
                     const payload: requests.Report_Payload = @bitCast(setup.payload);
                     if (payload.interface == config.interface_index and payload.report_id == config.report_id and payload.report_kind == .output) {
                         const buf = std.mem.asBytes(&self.current_report)[0..report_bytes];
-                        log.debug("Output_Reporter {} get_report {}: {}", .{
+                        log.debug("Output_Reporter {} get_report {}: {X}", .{
                             config.interface_index,
                             config.report_id,
-                            std.fmt.fmtSliceHexUpper(buf),
+                            buf,
                         });
                         self.usb.setup_transfer_in_data(buf);
                         return true;
@@ -360,7 +345,7 @@ pub fn Output_Reporter(comptime Usb_Config_Type: type, comptime Report: type, co
             return false;
         }
 
-        pub fn handle_setup_out_buffer(self: *Self, setup: usb.Setup_Packet, offset: u16, data: []volatile const u8) bool {
+        pub fn handle_setup_out_buffer(self: *Self, setup: usb.Setup_Packet, offset: u16, data: []const volatile u8) bool {
             if (setup.kind != .class or setup.request != requests.set_report) return false;
             const payload: requests.Report_Payload = @bitCast(setup.payload);
             if (payload.interface == config.interface_index and payload.report_id == config.report_id and payload.report_kind == .output) {
@@ -370,10 +355,10 @@ pub fn Output_Reporter(comptime Usb_Config_Type: type, comptime Report: type, co
                 const bytes = @min(data.len, buf.len);
                 @memcpy(buf[0..bytes], data[0..bytes]);
 
-                log.debug("Output_Reporter {} set_report {}: {}", .{
+                log.debug("Output_Reporter {} set_report {}: {X}", .{
                     config.interface_index,
                     config.report_id,
-                    std.fmt.fmtSliceHexUpper(buf),
+                    buf,
                 });
                 return true;
             }
@@ -423,7 +408,7 @@ pub const Locale = enum(u8) {
 };
 
 pub const boot_keyboard = struct {
-    pub const HID_Descriptor = Descriptor(.generic, .{ Report_Descriptor });
+    pub const HID_Descriptor = Descriptor(.generic, .{Report_Descriptor});
     pub const Report_Descriptor = report.Descriptor(.{
         report.Usage_Page(.generic_desktop),
         report.Usage(page.Generic_Desktop.keyboard),
@@ -449,7 +434,7 @@ pub const boot_keyboard = struct {
         }),
     });
     pub const Input_Report = extern struct {
-        modifiers: packed struct (u8) {
+        modifiers: packed struct(u8) {
             left_control: bool = false,
             left_shift: bool = false,
             left_alt: bool = false,
@@ -462,7 +447,7 @@ pub const boot_keyboard = struct {
         _reserved: u8 = 0,
         keys: [6]page.Keyboard = std.mem.zeroes([6]page.Keyboard),
     };
-    pub const Output_Report = packed struct (u8) {
+    pub const Output_Report = packed struct(u8) {
         num_lock: bool = false,
         caps_lock: bool = false,
         scroll_lock: bool = false,
@@ -473,7 +458,7 @@ pub const boot_keyboard = struct {
 };
 
 pub const boot_mouse = struct {
-    pub const HID_Descriptor = Descriptor(.generic, .{ Report_Descriptor });
+    pub const HID_Descriptor = Descriptor(.generic, .{Report_Descriptor});
     pub const Report_Descriptor = report.Descriptor(.{
         report.Usage_Page(.generic_desktop),
         report.Usage(page.Generic_Desktop.mouse),
@@ -494,7 +479,7 @@ pub const boot_mouse = struct {
             }),
         }),
     });
-    pub const Input_Report = packed struct (u24) {
+    pub const Input_Report = packed struct(u24) {
         left_btn: bool = false,
         right_btn: bool = false,
         middle_btn: bool = false,
@@ -511,57 +496,47 @@ pub const boot_mouse = struct {
 
 // Takes a tuple of report/physical descriptors (usually just the report descriptor)
 pub fn Descriptor(comptime locale: Locale, comptime class_descriptors: anytype) type {
-    const Sub_Descriptor_Info = packed struct {
-        kind: descriptor.Kind,
-        len: u16
-    };
+    const Sub_Descriptor_Info = packed struct { kind: descriptor.Kind, len: u16 };
 
-    const fields = comptime blk: {
-        var fields: []const std.builtin.Type.StructField = &.{};
+    const Sub_Descriptor_Infos = comptime T: {
+        const Attributes = std.lang.Type.Struct.FieldAttributes;
+        var field_names: [class_descriptors.len][]const u8 = undefined;
+        var field_types: [class_descriptors.len]type = @splat(Sub_Descriptor_Info);
+        var field_attrs: [class_descriptors.len]Attributes = undefined;
 
-        for (0.., class_descriptors) |i, desc| {
+        for (0.., class_descriptors, &field_names, &field_attrs) |i, desc, *name, *attrs| {
             const DescType = if (@TypeOf(desc) == type) desc else @TypeOf(desc);
             const default: Sub_Descriptor_Info = .{
                 .kind = DescType._kind,
                 .len = DescType._len,
             };
 
-            const t: std.builtin.Type.StructField = .{
-                .name = std.fmt.comptimePrint("{}", .{ i }),
-                .type = Sub_Descriptor_Info,
-                .default_value = &default,
-                .is_comptime = false,
-                .alignment = 0,
+            name.* = std.fmt.comptimePrint("{}", .{i});
+            attrs.* = .{
+                .default_value_ptr = &default,
+                .@"comptime" = false,
+                .@"align" = null,
             };
-            fields = fields ++ .{ t };
         }
 
-        break :blk fields;
+        break :T @Struct(.@"packed", null, &field_names, &field_types, &field_attrs);
     };
 
-    const Sub_Descriptor_Infos = @Type(.{ .@"struct" = .{
-        .layout = .@"packed",
-        .fields = fields,
-        .decls = &.{},
-        .is_tuple = false,
-    }});
-
     return packed struct {
-        _len: u8 = @bitSizeOf(@This()) / 8,
+        _len: u8 = @divExact(@bitSizeOf(@This()), 8),
         _kind: descriptor.Kind = hid_descriptor,
         hid_version: descriptor.Version = .{ .major = 1, .minor = 1, .rev = 1 },
         locale: Locale = locale,
-        num_descriptors: u8 = @intCast(fields.len),
+        num_descriptors: u8 = @intCast(class_descriptors.len),
         descriptors: Sub_Descriptor_Infos = .{},
 
         pub fn as_bytes(self: *const @This()) []const u8 {
-            return descriptor.as_bytes(self);
+            return microbe.bytes(self);
         }
     };
 }
 
 pub const report = struct {
-
     pub fn Bit_Count(comptime count: comptime_int) type {
         return Count_And_Size(count, 1);
     }
@@ -595,7 +570,7 @@ pub const report = struct {
 
     fn int_or_enum(comptime a: anytype) comptime_int {
         return switch (@typeInfo(@TypeOf(a))) {
-            .@"enum" => @intFromEnum(a),
+            .@"enum" => @backingInt(a),
             .int, .comptime_int => a,
             else => @compileError("Expected enum or integer"),
         };
@@ -640,7 +615,7 @@ pub const report = struct {
         _,
     };
     pub fn Usage_Page(comptime kind: Usage_Page_Kind) type {
-        return Short_Item(.global_usage_page, @intFromEnum(kind));
+        return Short_Item(.global_usage_page, @backingInt(kind));
     }
 
     pub const Constant_Input = Input(.{ .disposition = .constant });
@@ -685,13 +660,13 @@ pub const report = struct {
         });
     }
 
-    pub const IO_Flags = packed struct (u16) {
-        disposition: enum (u2) {
+    pub const IO_Flags = packed struct(u16) {
+        disposition: enum(u2) {
             array = 0,
             constant = 1,
             variable = 2,
         } = .array,
-        basis: enum (u2) {
+        basis: enum(u2) {
             absolute = 0,
             relative = 1,
             absolute_wrapped = 2,
@@ -704,19 +679,19 @@ pub const report = struct {
         buffered_bytes: bool = false,
         _reserved: u7 = 0,
 
-        pub const Linearity = enum (u1) {
+        pub const Linearity = enum(u1) {
             linear = 0,
             nonlinear = 1,
         };
-        pub const Autonomy = enum (u1) {
+        pub const Autonomy = enum(u1) {
             returns_to_preferred_state = 0,
             none = 1,
         };
-        pub const Nullability = enum (u1) {
+        pub const Nullability = enum(u1) {
             no_null_state = 0,
             has_null_state = 1,
         };
-        pub const Volatility = enum (u1) {
+        pub const Volatility = enum(u1) {
             nonvolatile = 0,
             @"volatile" = 1,
         };
@@ -740,7 +715,7 @@ pub const report = struct {
     };
     pub fn Collection(comptime kind: Collection_Kind, comptime contents: anytype) type {
         return packed struct {
-            collection: Short_Item(.collection, @intFromEnum(kind)) = .{},
+            collection: Short_Item(.collection, @backingInt(kind)) = .{},
             items: Items(contents) = .{},
             end: Short_Item(.end_collection, 0) = .{},
         };
@@ -750,42 +725,37 @@ pub const report = struct {
         return packed struct {
             contents: Items(contents) = .{},
 
-            pub const _len: u8 = @bitSizeOf(@This()) / 8;
+            pub const _len: u8 = @divExact(@bitSizeOf(@This()), 8);
             pub const _kind: descriptor.Kind = report_descriptor;
             pub fn as_bytes(self: *const @This()) []const u8 {
-                return descriptor.as_bytes(self);
+                return microbe.bytes(self);
             }
         };
     }
 
     fn Items(comptime contents: anytype) type {
-        const types = comptime blk: {
-            var types: []const std.builtin.Type.StructField = &.{};
+        const Attributes = std.lang.Type.Struct.FieldAttributes;
+        comptime var field_names: [contents.len][]const u8 = undefined;
+        comptime var field_types: [contents.len]type = undefined;
+        comptime var field_attrs: [contents.len]Attributes = undefined;
 
-            for (0.., contents) |i, ItemType| {
-                const default: ItemType = .{};
-                const t: std.builtin.Type.StructField = .{
-                    .name = std.fmt.comptimePrint("{}", .{ i }),
-                    .type = ItemType,
-                    .default_value = &default,
-                    .is_comptime = false,
-                    .alignment = 0,
-                };
-                types = types ++ .{ t };
-            }
+        @setEvalBranchQuota(contents.len * 1000);
 
-            break :blk types;
-        };
+        for (0.., contents, &field_names, &field_types, &field_attrs) |i, ItemType, *field_name, *field_type, *attrs| {
+            const default: ItemType = .{};
+            field_name.* = std.fmt.comptimePrint("{}", .{i});
+            field_type.* = ItemType;
+            attrs.* = .{
+                .default_value_ptr = &default,
+                .@"comptime" = false,
+                .@"align" = null,
+            };
+        }
 
-        return @Type(.{ .@"struct" = .{
-            .layout = .@"packed",
-            .fields = types,
-            .decls = &.{},
-            .is_tuple = false,
-        }});
+        return @Struct(.@"packed", null, &field_names, &field_types, &field_attrs);
     }
 
-    pub const Short_Item_Kind = enum (u6) {
+    pub const Short_Item_Kind = enum(u6) {
         global_usage_page = 0b1,
         global_logical_minimum = 0b101,
         global_logical_maximum = 0b1001,
@@ -822,10 +792,10 @@ pub const report = struct {
         comptime var can_be_zero_bytes = false;
         comptime var can_be_signed = false;
 
-        switch (@as(u2, @truncate(@intFromEnum(kind)))) {
+        switch (@as(u2, @truncate(@backingInt(kind)))) {
             0 => can_be_zero_bytes = true, // main item
             1 => can_be_signed = true, // global item
-            else  => {}
+            else => {},
         }
 
         // USB HID spec v1.11: 6.2.2.4: Remarks: "The default data value for all Main items is zero (0)."
@@ -835,26 +805,26 @@ pub const report = struct {
         if (kind == .collection) can_be_zero_bytes = false;
 
         if (can_be_zero_bytes and data == 0) {
-            return packed struct (u8) {
+            return packed struct(u8) {
                 _size: u2 = 0,
                 _kind: Short_Item_Kind = kind,
             };
         } else if (can_be_signed) {
             const idata: i32 = @intCast(data);
             if (@as(i8, @truncate(idata)) == idata) {
-                return packed struct (u16) {
+                return packed struct(u16) {
                     _size: u2 = 1,
                     _kind: Short_Item_Kind = kind,
                     data: i8 = @truncate(idata),
                 };
             } else if (@as(i16, @truncate(idata)) == idata) {
-                return packed struct (u24) {
+                return packed struct(u24) {
                     _size: u2 = 2,
                     _kind: Short_Item_Kind = kind,
                     data: i16 = @truncate(idata),
                 };
             } else {
-                return packed struct (u40) {
+                return packed struct(u40) {
                     _size: u2 = 3,
                     _kind: Short_Item_Kind = kind,
                     data: i32 = idata,
@@ -863,19 +833,19 @@ pub const report = struct {
         } else {
             const udata: u32 = @intCast(data);
             if (@as(u8, @truncate(udata)) == udata) {
-                return packed struct (u16) {
+                return packed struct(u16) {
                     _size: u2 = 1,
                     _kind: Short_Item_Kind = kind,
                     data: u8 = @truncate(udata),
                 };
             } else if (@as(u16, @truncate(udata)) == udata) {
-                return packed struct (u24) {
+                return packed struct(u24) {
                     _size: u2 = 2,
                     _kind: Short_Item_Kind = kind,
                     data: u16 = @truncate(udata),
                 };
             } else {
-                return packed struct (u40) {
+                return packed struct(u40) {
                     _size: u2 = 3,
                     _kind: Short_Item_Kind = kind,
                     data: u32 = udata,
@@ -899,7 +869,6 @@ pub const report = struct {
 };
 
 pub const page = struct {
-
     pub const Generic_Desktop = enum(u8) { // Page 0x01
         // Collection (Application)
         mouse = 2,
@@ -956,8 +925,8 @@ pub const page = struct {
     };
 
     pub const Keyboard = enum(u8) { // Page 0x07
-        error_rollover = 0x01,  // reserved for typical keyboard status or keyboard errors.  not a physical key
-        post_fail = 0x02,       // reserved for typical keyboard status or keyboard errors.  not a physical key
+        error_rollover = 0x01, // reserved for typical keyboard status or keyboard errors.  not a physical key
+        post_fail = 0x02, // reserved for typical keyboard status or keyboard errors.  not a physical key
         error_undefined = 0x03, // reserved for typical keyboard status or keyboard errors.  not a physical key
         kb_a = 0x04,
         kb_b = 0x05,
@@ -1025,19 +994,19 @@ pub const page = struct {
         f10 = 0x43,
         f11 = 0x44,
         f12 = 0x45,
-        print_screen = 0x46,// Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
+        print_screen = 0x46, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
         scroll_lock = 0x47,
-        pause = 0x48,     // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
-        insert = 0x49,    // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
-        home = 0x4A,      // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
-        page_up = 0x4B,   // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
-        delete = 0x4C,    // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
-        end = 0x4D,       // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
+        pause = 0x48, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
+        insert = 0x49, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
+        home = 0x4A, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
+        page_up = 0x4B, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
+        delete = 0x4C, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
+        end = 0x4D, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
         page_down = 0x4E, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
         nav_right = 0x4F, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
-        nav_left = 0x50,  // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
-        nav_down = 0x51,  // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
-        nav_up = 0x52,    // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
+        nav_left = 0x50, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
+        nav_down = 0x51, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
+        nav_up = 0x52, // Usage of keys is not modified by the state of the control, alt, shift, or num lock keys.  That is, a key does not send extra codes to compensate for the state of any control, alt, shift, or num lock keys
         kp_num_lock = 0x53,
         kp_divide = 0x54,
         kp_multiply = 0x55,
@@ -1085,8 +1054,8 @@ pub const page = struct {
         mute = 0x7F,
         volume_up = 0x80,
         volume_down = 0x81,
-        locking_caps_lock = 0x82,   // most systems should use the non-locking version of this key
-        locking_num_lock = 0x83,    // most systems should use the non-locking version of this key
+        locking_caps_lock = 0x82, // most systems should use the non-locking version of this key
+        locking_num_lock = 0x83, // most systems should use the non-locking version of this key
         locking_scroll_lock = 0x84, // most systems should use the non-locking version of this key
         kp_comma = 0x85, // keypad comma on brazilian keypad where period normally is.  os may map to period instead of comma depending on locale setting
         kp_equal_sign = 0x86, // as/400
@@ -1123,9 +1092,9 @@ pub const page = struct {
         kp_00 = 0xB0,
         kp_000 = 0xB1,
         thousands_separator = 0xB2, // depends on locale
-        decimal_separator = 0xB3,   // depends on locale
-        currency_unit = 0xB4,       // depends on locale
-        currency_subunit = 0xB5,    // depends on locale
+        decimal_separator = 0xB3, // depends on locale
+        currency_unit = 0xB4, // depends on locale
+        currency_subunit = 0xB5, // depends on locale
         kp_oparen = 0xB6,
         kp_cparen = 0xB7,
         kp_obrace = 0xB8,
@@ -1210,7 +1179,6 @@ pub const page = struct {
 
         _,
     };
-
 };
 
 const log = std.log.scoped(.hid);
@@ -1221,4 +1189,5 @@ const Protocol = classes.Protocol;
 const classes = @import("classes.zig");
 const descriptor = @import("descriptor.zig");
 const usb = @import("../usb.zig");
+const microbe = @import("../microbe.zig");
 const std = @import("std");
