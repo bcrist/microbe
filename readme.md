@@ -1,6 +1,7 @@
-TODO: mmio.get_bit_mask: support tuples of enum literals to set all bits corresponding to two or more fields
-
 # Microbe
+
+> [!IMPORTANT]
+> This project has moved to [codeberg.org/bcrist/microbe](https://codeberg.org/bcrist/microbe) and will no longer be updated here.
 
 Microbe is a framework for developing embedded firmware in Zig, primarily targeting small 32-bit architectures like ARM Cortex-M0.  Some parts were originally based on [microzig](https://github.com/ZigEmbeddedGroup/microzig), but there were a few things about microzig that I didn't like (at least at the time).  It has been a long time and I have not kept up with microzig so I expect there are many significant differences at this point.
 
@@ -123,3 +124,5 @@ Implementations that have transmission capability should provide:
     writer: std.Io.Writer
 
 Some implementations may require additional functions, e.g. to handle interrupts.
+
+-TODO: mmio.get_bit_mask: support tuples of enum literals to set all bits corresponding to two or more fields
